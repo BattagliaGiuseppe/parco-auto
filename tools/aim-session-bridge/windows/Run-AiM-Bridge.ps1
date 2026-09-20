@@ -5,7 +5,7 @@ $installRoot = Join-Path $env:LOCALAPPDATA "MotorsportManagement\AiMBridge"
 $appRoot = Join-Path $installRoot "app"
 $dataRoot = Join-Path $installRoot "data"
 $runtimeRoot = Join-Path $installRoot "runtime"
-$secretPath = Join-Path $dataRoot "device-key.dpapi"
+$secretPath = Join-Path $dataRoot "bridge-key.dpapi"
 $configPath = Join-Path $dataRoot "config.json"
 $logPath = Join-Path $dataRoot "bridge.log"
 $nodeExe = Join-Path $runtimeRoot "node.exe"
@@ -29,15 +29,15 @@ try {
   if (-not (Test-Path -LiteralPath $nodeExe)) { throw "Runtime Node non trovato: $nodeExe" }
   if (-not (Test-Path -LiteralPath $src)) { throw "Bridge non trovato: $src" }
   if (-not (Test-Path -LiteralPath $configPath)) { throw "Config non trovato: $configPath" }
-  if (-not (Test-Path -LiteralPath $secretPath)) { throw "Device Key cifrata non trovata: $secretPath" }
+  if (-not (Test-Path -LiteralPath $secretPath)) { throw "Bridge Key cifrata non trovata: $secretPath" }
 
   $encrypted = (Get-Content -LiteralPath $secretPath -Raw).Trim()
   $secure = ConvertTo-SecureString $encrypted
   $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
   try {
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-    if ([string]::IsNullOrWhiteSpace($plain)) { throw "Device Key DPAPI non decifrabile." }
-    $env:MM_DEVICE_KEY = $plain
+    if ([string]::IsNullOrWhiteSpace($plain)) { throw "Bridge Key DPAPI non decifrabile." }
+    $env:MM_BRIDGE_KEY = $plain
   }
   finally {
     if ($ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
@@ -57,6 +57,6 @@ catch {
   exit 1
 }
 finally {
-  $env:MM_DEVICE_KEY = $null
+  $env:MM_BRIDGE_KEY = $null
   if ($null -ne $mutex) { $mutex.ReleaseMutex(); $mutex.Dispose() }
 }

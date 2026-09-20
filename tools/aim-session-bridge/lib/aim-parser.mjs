@@ -1,8 +1,9 @@
 import { parseXrk } from "aim-xrk";
 import { normalizeAimLaps, normalizedTimedLapPayload } from "./lap-normalization.mjs";
 import { officialAimDllAvailable, readAimOfficialDllSession } from "./aim-official-dll-provider.mjs";
+import { parseAimMetadataDate } from "./aim-date.mjs";
 
-const BRIDGE_VERSION = "p2.9.4.4";
+const BRIDGE_VERSION = "p2.9.5.2.4";
 const PARSER_ID = "aim-xrk";
 
 function key(value) {
@@ -131,18 +132,6 @@ function getMetadata(log, aliases) {
   return null;
 }
 
-function parseAimDate(value) {
-  if (!value) return null;
-  const direct = new Date(value);
-  if (!Number.isNaN(direct.getTime())) return direct;
-  const match = String(value).match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-  if (!match) return null;
-  let [, d, m, y, hh = "0", mm = "0", ss = "0"] = match;
-  if (y.length === 2) y = `20${y}`;
-  const date = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
 function sessionDurationMs(log) {
   let maxMs = 0;
   for (const channel of Object.values(log.channels || {})) {
@@ -161,16 +150,16 @@ function sessionDurationMs(log) {
 
 function resolveSessionTimes(log, fileStat) {
   const durationMs = sessionDurationMs(log);
-  const date = getMetadata(log, ["Log Date", "Date", "Session Date"]);
-  const time = getMetadata(log, ["Log Time", "Time", "Session Time"]);
-  const combined = date && time ? `${date} ${time}` : date;
-  const metadataStart = parseAimDate(combined);
-  if (metadataStart) {
+  const rawDate = getMetadata(log, ["Log Date", "Date", "Session Date"]);
+  const rawTime = getMetadata(log, ["Log Time", "Time", "Session Time"]);
+  const parsed = parseAimMetadataDate(rawDate, rawTime);
+  if (parsed.date) {
     return {
-      startedAt: metadataStart,
-      endedAt: new Date(metadataStart.getTime() + durationMs),
+      startedAt: parsed.date,
+      endedAt: new Date(parsed.date.getTime() + durationMs),
       durationMs,
       basis: "aim_metadata",
+      dateValidation: parsed.validation,
     };
   }
   const endedAt = new Date(fileStat.mtimeMs);
@@ -179,6 +168,11 @@ function resolveSessionTimes(log, fileStat) {
     endedAt,
     durationMs,
     basis: "file_mtime_fallback",
+    dateValidation: {
+      ...parsed.validation,
+      official_ingest_ready: false,
+      fallback: "file_mtime",
+    },
   };
 }
 
@@ -230,6 +224,7 @@ export function parseAimSession(buffer, { fileName, fileStat, filePath, timingPr
       parser_mode: "isolated_replaceable",
       source_file_name: fileName,
       timing_basis: times.basis,
+      date_validation: times.dateValidation,
       timing_validation: {
         provider: official ? "aim_official_dll" : "aim-xrk",
         lap_table_source: official ? "aim_official_dll_get_lap_info" : "parsed_xrk_lap_table",
@@ -241,6 +236,7 @@ export function parseAimSession(buffer, { fileName, fileStat, filePath, timingPr
       },
       logger_model: getMetadata(log, ["Logger Model", "Logger", "Device Model"]),
       logger_serial: getMetadata(log, ["Logger Serial", "Serial", "Serial Number"]),
+      logger_external_device_id: getMetadata(log, ["Logger ID", "Device ID", "External Device ID", "Logger External ID"]),
       driver: official?.metadata?.racer || getMetadata(log, ["Driver", "Racer"]),
       vehicle: official?.metadata?.vehicle || getMetadata(log, ["Vehicle"]),
       venue: official?.metadata?.track || getMetadata(log, ["Venue", "Track"]),

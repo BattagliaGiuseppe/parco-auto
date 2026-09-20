@@ -28,6 +28,10 @@ if (-not (Test-Path -LiteralPath $statusPath)) {
   Write-Host "Importati      : $($s.uploadedFiles)"
   Write-Host "In attesa      : $($s.waitingFiles)"
   Write-Host "Errori         : $($s.errorFiles)"
+  Write-Host "Da associare   : $($s.needsMappingFiles)"
+  Write-Host "Conflitti      : $($s.conflictFiles)"
+  Write-Host "Routing bloccati: $($s.routingBlockedFiles)"
+  Write-Host "Policy bloccati: $($s.policyBlockedFiles)"
   Write-Host "Ultimo file    : $($s.lastFile)"
 }
 

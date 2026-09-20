@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, statSync, readdirSync, mkdirSync, renameSync } from "node:fs";
-import { dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAimSession } from "./lib/aim-parser.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
-const BRIDGE_VERSION = "p2.9.5.1";
+const BRIDGE_VERSION = "p2.9.5.2.4";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const processStartedAt = new Date().toISOString();
 
@@ -20,17 +20,23 @@ const configPath = resolve(argValue("--config") || join(__dirname, "config.json"
 
 if (!existsSync(configPath)) {
   console.error(`Config non trovato: ${configPath}`);
-  console.error("Copia config.example.json in config.json e configura watchFolders/device key.");
+  console.error("Copia config.example.json in config.json e configura watchFolders/Bridge Key.");
   process.exit(2);
 }
 
-const config = JSON.parse(readFileSync(configPath, "utf8"));
+function readJsonFile(filePath) {
+  const raw = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  return JSON.parse(raw);
+}
+
+const config = readJsonFile(configPath);
 const apiBaseUrl = String(config.apiBaseUrl || "https://motorsportmanagement.vercel.app").replace(/\/$/, "");
-const deviceKey = process.env[String(config.deviceKeyEnv || "MM_DEVICE_KEY")] || config.deviceKey;
-if (!deviceKey || String(deviceKey).length < 20) {
-  console.error(`Device Key mancante. Imposta ${config.deviceKeyEnv || "MM_DEVICE_KEY"} oppure deviceKey nel config.`);
+const bridgeKey = process.env[String(config.bridgeKeyEnv || "MM_BRIDGE_KEY")] || config.bridgeKey;
+if (!bridgeKey || String(bridgeKey).length < 20) {
+  console.error(`Bridge Key mancante. Imposta ${config.bridgeKeyEnv || "MM_BRIDGE_KEY"} oppure bridgeKey nel config.`);
   process.exit(2);
 }
+const machineName = String(config.machineName || process.env.COMPUTERNAME || process.env.HOSTNAME || "unknown").trim().slice(0, 200);
 
 const stableMs = Math.max(5000, Number(config.stableSeconds || 15) * 1000);
 const scanIntervalMs = Math.max(2000, Number(config.scanIntervalSeconds || 5) * 1000);
@@ -38,6 +44,7 @@ const recursive = config.recursive !== false;
 const ignoreExistingOnFirstRun = config.ignoreExistingOnFirstRun !== false;
 const retryBaseMs = Math.max(30, Number(config.retryBaseSeconds || 60)) * 1000;
 const retryMaxMs = Math.max(retryBaseMs, Number(config.retryMaxSeconds || 3600) * 1000);
+const routingRetryMs = Math.max(15, Number(config.routingRetrySeconds || 60)) * 1000;
 const allowUnvalidatedTimingProvider = config.allowUnvalidatedTimingProvider === true;
 const timingProvider = String(config.timingProvider || "auto");
 const productionImportPolicy = String(config.productionImportPolicy || AIM_PRODUCTION_POLICY_ID);
@@ -62,10 +69,10 @@ function writeJsonAtomic(filePath, value) {
 
 function loadState() {
   try {
-    const parsed = JSON.parse(readFileSync(statePath, "utf8"));
-    return { version: 2, initializedAt: null, files: {}, ...parsed, files: parsed?.files || {} };
+    const parsed = readJsonFile(statePath);
+    return { version: 3, initializedAt: null, files: {}, ...parsed, files: parsed?.files || {} };
   } catch {
-    return { version: 2, initializedAt: null, files: {} };
+    return { version: 3, initializedAt: null, files: {} };
   }
 }
 function saveState(state) {
@@ -91,6 +98,10 @@ let bridgeStatus = {
   baselineIgnoredFiles: 0,
   uploadedFiles: 0,
   errorFiles: 0,
+  needsMappingFiles: 0,
+  conflictFiles: 0,
+  routingBlockedFiles: 0,
+  policyBlockedFiles: 0,
 };
 
 function updateStatus(patch = {}) {
@@ -165,7 +176,7 @@ function initializeBaselineIfNeeded(state, files) {
       baselineCount += 1;
     } catch {}
   }
-  state.version = 2;
+  state.version = 3;
   state.initializedAt = nowIso;
   state.baselineCount = baselineCount;
   saveState(state);
@@ -175,12 +186,98 @@ function initializeBaselineIfNeeded(state, files) {
   return true;
 }
 
+function buildRoutingIdentity(parsed, hash, filePath) {
+  const metadata = parsed?.payload?.metadata || {};
+  const dateValidation = metadata.date_validation || {};
+  const identity = {
+    provider: "aim_race_studio",
+    file_sha256: hash,
+    session_started_at: parsed.payload.started_at,
+    machine_name: machineName,
+    file_name: basename(filePath),
+    metadata: {
+      date_validation: dateValidation,
+      driver: metadata.driver || null,
+      track: metadata.venue || parsed.payload.track_name || null,
+    },
+  };
+  if (metadata.logger_serial) identity.serial_number = String(metadata.logger_serial);
+  if (metadata.logger_external_device_id) identity.external_device_id = String(metadata.logger_external_device_id);
+  if (metadata.vehicle) {
+    identity.vehicle_profile = String(metadata.vehicle);
+    identity.vehicle = String(metadata.vehicle);
+  }
+  if (metadata.logger_model) identity.logger_model = String(metadata.logger_model);
+  return identity;
+}
+
+async function postJson(path, headers, body) {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  let data;
+  try { data = text ? JSON.parse(text) : null; }
+  catch { data = { raw: text }; }
+  return { response, data };
+}
+
+function markStaticBlocked(filePath, state, { signature, hash, status, reason, detail, productionPolicy = null }) {
+  state.files[filePath] = {
+    ...(state.files[filePath] || {}),
+    signature,
+    hash,
+    status,
+    blockedReason: reason,
+    blockedDetail: detail,
+    productionPolicy,
+    blockedAt: new Date().toISOString(),
+    errorAttempts: 0,
+    errorMessage: null,
+    nextRetryAt: null,
+    nextRoutingRetryAt: null,
+  };
+  updateStatus({ state: "idle", lastFile: filePath, lastError: null });
+  return { status, reason };
+}
+
+function markRoutingDecision(filePath, state, { signature, hash, route, identity }) {
+  const routingStatus = `routing_${route?.status || "blocked"}`;
+  state.files[filePath] = {
+    ...(state.files[filePath] || {}),
+    signature,
+    hash,
+    status: routingStatus,
+    route,
+    routingIdentity: identity,
+    routingCheckedAt: new Date().toISOString(),
+    nextRoutingRetryAt: new Date(Date.now() + routingRetryMs).toISOString(),
+    errorAttempts: 0,
+    errorMessage: null,
+    nextRetryAt: null,
+  };
+  updateStatus({ state: "idle", lastFile: filePath, lastError: null });
+  return { status: routingStatus, route };
+}
+
 async function upload(filePath, state) {
   const { stat: fileStat, signature } = fileSignature(filePath);
   const now = Date.now();
   const previous = state.files[filePath] || {};
 
   if (!explicitFile) {
+    if (["metadata_blocked", "policy_blocked"].includes(previous.status) && previous.signature === signature) {
+      return { status: "skip", reason: previous.status };
+    }
+    if (String(previous.status || "").startsWith("routing_") && previous.signature === signature && previous.nextRoutingRetryAt) {
+      const nextRoutingRetry = Date.parse(previous.nextRoutingRetryAt);
+      if (Number.isFinite(nextRoutingRetry) && nextRoutingRetry > now) {
+        return { status: "routing_wait", reason: previous.status, nextRoutingRetryAt: previous.nextRoutingRetryAt };
+      }
+    }
+
     if (previous.status === "baseline_ignored" && previous.signature === signature) {
       return { status: "skip", reason: "baseline_ignored" };
     }
@@ -242,42 +339,74 @@ async function upload(filePath, state) {
     return { status: "dry_run", productionPolicy };
   }
 
+  const dateValidation = parsed.payload?.metadata?.date_validation || null;
+  if (!dateValidation || dateValidation.official_ingest_ready !== true) {
+    console.log(`  METADATA BLOCK: data=${dateValidation?.status || "missing"} format=${dateValidation?.format || "n/d"}`);
+    return markStaticBlocked(filePath, state, {
+      signature, hash, status: "metadata_blocked",
+      reason: "session_date_metadata_not_safe",
+      detail: dateValidation,
+      productionPolicy,
+    });
+  }
+
   if (productionPolicy.automatic_official_ingest !== true) {
-    throw new Error(
-      `Production Import Policy bloccata (${productionPolicy.id}): ` +
-      `${productionPolicy.blocking_reasons.join(", ") || "unknown_reason"}. Usa --dry-run per la diagnosi.`
-    );
+    console.log(`  POLICY BLOCK: ${productionPolicy.blocking_reasons.join(",") || "unknown_reason"}`);
+    return markStaticBlocked(filePath, state, {
+      signature, hash, status: "policy_blocked",
+      reason: productionPolicy.blocking_reasons.join(",") || "unknown_reason",
+      detail: productionPolicy,
+      productionPolicy,
+    });
   }
 
   if (lapNormalization && lapNormalization.confidence !== "high") {
-    throw new Error(`Lap normalization non sicura (${lapNormalization.confidence}). Official Ingest bloccato.`);
+    return markStaticBlocked(filePath, state, {
+      signature, hash, status: "policy_blocked",
+      reason: "lap_normalization_not_high_confidence",
+      detail: lapNormalization,
+      productionPolicy,
+    });
   }
 
   const timingValidation = parsed.payload?.metadata?.timing_validation || null;
   if (timingValidation && timingValidation.official_ingest_ready !== true && !allowUnvalidatedTimingProvider) {
-    throw new Error(
-      `Timing provider non ancora validato per Official Ingest (${timingValidation.provider || "unknown"}). ` +
-      `Usa --dry-run oppure il provider AiM DLL.`
-    );
+    return markStaticBlocked(filePath, state, {
+      signature, hash, status: "policy_blocked",
+      reason: "timing_provider_not_validated",
+      detail: timingValidation,
+      productionPolicy,
+    });
   }
 
-  const response = await fetch(`${apiBaseUrl}/api/connected/ingest`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-device-key": String(deviceKey),
+  const identity = buildRoutingIdentity(parsed, hash, filePath);
+  const resolved = await postJson(
+    "/api/connected/bridge-resolve",
+    { "x-bridge-key": String(bridgeKey) },
+    { identity },
+  );
+  if (!resolved.response.ok) {
+    const authHint = [401, 403].includes(resolved.response.status) ? " Verifica la Bridge Key e lo stato del bridge." : "";
+    throw new Error(`Bridge Resolver ${resolved.response.status}: ${JSON.stringify(resolved.data)}.${authHint}`);
+  }
+  const route = resolved.data || {};
+  console.log(`  routing=${route.status || "unknown"} reason=${route.reason_code || "n/d"} device=${route.resolved_device_name || "n/d"} car=${route.resolved_car_name || "n/d"}`);
+  if (route.status !== "resolved" || route.safe_to_ingest !== true) {
+    return markRoutingDecision(filePath, state, { signature, hash, route, identity });
+  }
+
+  const ingested = await postJson(
+    "/api/connected/bridge-ingest",
+    {
+      "x-bridge-key": String(bridgeKey),
       "x-logger-adapter": "aim_race_studio_v1",
     },
-    body: JSON.stringify({ external_batch_id: externalBatchId, payload: parsed.payload }),
-  });
-  const text = await response.text();
-  let result;
-  try { result = text ? JSON.parse(text) : null; }
-  catch { result = { raw: text }; }
-
-  if (!response.ok) {
-    const authHint = [401, 403].includes(response.status) ? " Verifica la Device Key/configurazione del device." : "";
-    throw new Error(`Official Ingest ${response.status}: ${JSON.stringify(result)}.${authHint}`);
+    { external_batch_id: externalBatchId, identity, payload: parsed.payload },
+  );
+  const result = ingested.data;
+  if (!ingested.response.ok) {
+    const authHint = [401, 403].includes(ingested.response.status) ? " Verifica la Bridge Key/configurazione del bridge." : "";
+    throw new Error(`Bridge Official Ingest ${ingested.response.status}: ${JSON.stringify(result)}.${authHint}`);
   }
 
   state.files[filePath] = {
@@ -291,6 +420,8 @@ async function upload(filePath, state) {
     errorMessage: null,
     nextRetryAt: null,
     result,
+    route,
+    routingIdentity: identity,
   };
   console.log(`  OK session_id=${result?.session_id || "?"} duplicate=${Boolean(result?.duplicate)} hours=${result?.hours_applied ?? "?"}`);
   updateStatus({
@@ -309,6 +440,10 @@ function summarizeState(state) {
     uploadedFiles: values.filter((x) => x?.status === "uploaded").length,
     waitingFiles: values.filter((x) => x?.status === "waiting_stable").length,
     errorFiles: values.filter((x) => x?.status === "error").length,
+    needsMappingFiles: values.filter((x) => x?.status === "routing_needs_mapping").length,
+    conflictFiles: values.filter((x) => x?.status === "routing_conflict").length,
+    routingBlockedFiles: values.filter((x) => x?.status === "routing_blocked").length,
+    policyBlockedFiles: values.filter((x) => ["metadata_blocked", "policy_blocked"].includes(x?.status)).length,
   };
 }
 
@@ -347,6 +482,7 @@ console.log(`API: ${apiBaseUrl}`);
 console.log(`Modalità: ${dryRun ? "DRY RUN" : once || explicitFile ? "ONE SHOT" : "WATCH"}`);
 console.log(`Timing provider: ${timingProvider}`);
 console.log(`Production Import Policy: ${productionImportPolicy}`);
+console.log(`Routing: MULTI-CAR SERVER RESOLVER (machine=${machineName})`);
 console.log(`State: ${statePath}`);
 console.log(`Status: ${statusPath}`);
 console.log(`Baseline iniziale: ${ignoreExistingOnFirstRun ? "IGNORA FILE ESISTENTI" : "DISABILITATA"}`);

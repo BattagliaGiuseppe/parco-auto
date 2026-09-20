@@ -16,7 +16,7 @@ $installRoot = Join-Path $env:LOCALAPPDATA "MotorsportManagement\AiMBridge"
 $appRoot = Join-Path $installRoot "app"
 $dataRoot = Join-Path $installRoot "data"
 $runtimeRoot = Join-Path $installRoot "runtime"
-$secretPath = Join-Path $dataRoot "device-key.dpapi"
+$secretPath = Join-Path $dataRoot "bridge-key.dpapi"
 $configPath = Join-Path $dataRoot "config.json"
 $statePath = Join-Path $dataRoot "state.json"
 $statusPath = Join-Path $dataRoot "status.json"
@@ -103,14 +103,14 @@ function Select-WatchFolder {
   return [IO.Path]::GetFullPath($dialog.SelectedPath)
 }
 
-function Save-DeviceKey {
-  Write-Step "Configurazione Device Key"
-  Write-Host "La Device Key viene cifrata con Windows DPAPI e resta leggibile solo dal tuo account Windows."
-  $secure = Read-Host "Incolla la Device Key di Logger Test / device associato" -AsSecureString
+function Save-BridgeKey {
+  Write-Step "Configurazione Bridge Key"
+  Write-Host "La Bridge Key viene cifrata con Windows DPAPI e resta leggibile solo dal tuo account Windows."
+  $secure = Read-Host "Incolla la Bridge Key generata dalla piattaforma" -AsSecureString
   $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
   try {
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-    if ([string]::IsNullOrWhiteSpace($plain) -or $plain.Length -lt 20) { throw "Device Key non valida o troppo corta." }
+    if ([string]::IsNullOrWhiteSpace($plain) -or $plain.Length -lt 20) { throw "Bridge Key non valida o troppo corta." }
   }
   finally {
     if ($ptr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
@@ -132,14 +132,18 @@ function Write-Config([string]$Folder) {
     retryMaxSeconds = 3600
     stateFile = $statePath
     statusFile = $statusPath
-    deviceKey = ""
-    deviceKeyEnv = "MM_DEVICE_KEY"
+    bridgeKey = ""
+    bridgeKeyEnv = "MM_BRIDGE_KEY"
+    machineName = $env:COMPUTERNAME
+    routingRetrySeconds = 60
     timingProvider = "auto"
     aimDllPath = ""
     allowUnvalidatedTimingProvider = $false
     productionImportPolicy = "aim_track_session_strict_v1"
   }
-  $config | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $configPath -Encoding UTF8
+  $json = $config | ConvertTo-Json -Depth 6
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($configPath, $json, $utf8NoBom)
 }
 
 function Register-Autostart {
@@ -180,7 +184,7 @@ function Start-Bridge {
 }
 
 Write-Host "============================================================"
-Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.1"
+Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.2.4"
 Write-Host "============================================================"
 Write-Host "Installazione per utente Windows: $env:USERNAME"
 Write-Host "Cartella: $installRoot"
@@ -190,7 +194,7 @@ Ensure-PortableNode
 Ensure-Dependencies
 Ensure-AimDll
 $selectedFolder = Select-WatchFolder
-Save-DeviceKey
+Save-BridgeKey
 Write-Config $selectedFolder
 Register-Autostart
 Create-StartMenuShortcuts
@@ -203,6 +207,6 @@ Write-Host "============================================================" -Foreg
 Write-Host "Cartella monitorata: $selectedFolder"
 Write-Host "I file XRK/XRZ gia' presenti vengono registrati come BASELINE e NON importati."
 Write-Host "Da ora in poi verranno importate automaticamente solo nuove sessioni valide."
-Write-Host "Device Key: cifrata con DPAPI (non presente nel config in chiaro)."
+Write-Host "Bridge Key: cifrata con DPAPI (non presente nel config in chiaro)."
 Write-Host "Log: $logPath"
 Write-Host "Stato: cerca 'AiM Bridge - Stato' nel menu Start."

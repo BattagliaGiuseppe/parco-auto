@@ -1,6 +1,6 @@
 export const AIM_PRODUCTION_POLICY_ID = "aim_track_session_strict_v1";
 const POLICY_ID = AIM_PRODUCTION_POLICY_ID;
-const POLICY_VERSION = "p2.9.4.4";
+const POLICY_VERSION = "p2.9.5.2.4";
 
 function finite(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -31,6 +31,7 @@ export function evaluateAimProductionImport(payload) {
   const checks = [];
   const warnings = [];
   const timing = payload?.metadata?.timing_validation || {};
+  const dateValidation = payload?.metadata?.date_validation || {};
   const laps = payload?.metadata?.lap_normalization || {};
   const quality = payload?.metadata?.quality || {};
 
@@ -40,6 +41,12 @@ export function evaluateAimProductionImport(payload) {
   const lapCount = Number.isInteger(payload?.laps_count) ? payload.laps_count : Number(payload?.laps_count);
   const detailedLaps = Array.isArray(payload?.laps) ? payload.laps : [];
 
+  pushCheck(
+    checks,
+    "session_date_metadata_validated",
+    dateValidation.status === "validated" && dateValidation.official_ingest_ready === true,
+    `status=${dateValidation.status || "missing"}; format=${dateValidation.format || "missing"}; ready=${dateValidation.official_ingest_ready === true}`,
+  );
   pushCheck(
     checks,
     "official_timing_provider",
@@ -128,6 +135,8 @@ export function evaluateAimProductionImport(payload) {
   if (maxSpeed === null) warnings.push("max_speed_missing");
   if (maxRpm === null) warnings.push("max_rpm_missing");
   if (payload?.metadata?.timing_basis === "file_mtime_fallback") warnings.push("session_timestamp_uses_file_mtime_fallback");
+  if (dateValidation.status === "ambiguous") warnings.push("session_date_ambiguous");
+  if (dateValidation.status === "invalid") warnings.push("session_date_invalid");
   if (quality.max_speed_unit_known === false) warnings.push("speed_unit_unknown");
 
   let bestLapSeconds = null;
@@ -158,6 +167,8 @@ export function evaluateAimProductionImport(payload) {
       track_seconds: trackSeconds,
       engine_seconds: engineSeconds,
       timing_provider: timing.provider || null,
+      date_status: dateValidation.status || null,
+      date_format: dateValidation.format || null,
       lap_normalization_method: laps.method || null,
       lap_table_track_seconds: lapTableTrackSeconds === null ? null : Number(lapTableTrackSeconds.toFixed(3)),
       best_lap_number: bestLapNumber,
