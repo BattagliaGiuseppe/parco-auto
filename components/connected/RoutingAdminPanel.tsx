@@ -30,6 +30,36 @@ type RoutingBridge = {
   enabled_device_ids: string[];
   pending_count: number;
 };
+type BridgeHealth = {
+  id: string;
+  last_heartbeat_at: string | null;
+  bridge_version: string | null;
+  runtime_state: string | null;
+  last_error_at: string | null;
+  last_error_message: string | null;
+  health_payload: Record<string, unknown> | null;
+};
+function healthLabel(bridge: RoutingBridge, health: BridgeHealth | undefined, now: number) {
+  if (bridge.status !== "active") return { label: bridge.status === "revoked" ? "Revocato" : "Disabilitato", style: "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" };
+  const last = health?.last_heartbeat_at ? Date.parse(health.last_heartbeat_at) : NaN;
+  if (!Number.isFinite(last)) return { label: "Heartbeat non ricevuto", style: "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" };
+  if (now - last > 90000 || health?.runtime_state === "stopped") return { label: "Offline", style: "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" };
+  if (health?.runtime_state === "error" || health?.last_error_message || Number(health?.health_payload?.error_files || 0) > 0) return { label: "Online · errori", style: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200" };
+  return { label: "Online", style: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" };
+}
+function BridgeHealthCard({bridge, health, now}: {bridge: RoutingBridge; health?: BridgeHealth; now: number}) {
+  const state = healthLabel(bridge, health, now);
+  const counters = [["discovered_files", "Rilevati"], ["waiting_files", "In attesa"], ["uploaded_files", "Importati"], ["error_files", "Errori"], ["needs_mapping_files", "Da associare"], ["conflict_files", "Conflitti"], ["routing_blocked_files", "Routing bloccato"], ["policy_blocked_files", "Policy bloccata"]] as const;
+  const data = health?.health_payload;
+  const date = (key: string) => typeof data?.[key] === "string" && Number.isFinite(Date.parse(data[key] as string)) ? fmtDate(data[key] as string) : "—";
+  return <div className="mt-3 rounded-lg bg-neutral-50 p-3 text-xs dark:bg-neutral-900">
+    <div className="flex flex-wrap items-center justify-between gap-2"><span className={`rounded-full px-2 py-1 font-bold ${state.style}`}>{state.label}</span><span>Versione: {health?.bridge_version || "—"}</span></div>
+    <div className="mt-2 text-neutral-600 dark:text-neutral-300">Heartbeat: {fmtDate(health?.last_heartbeat_at)} · Stato: {health?.runtime_state || "—"}</div>
+    <div className="mt-1 text-neutral-600 dark:text-neutral-300">Scansione: {date("last_scan_at")} · Ultimo import: {date("last_success_at")}</div>
+    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{counters.map(([key,label])=><div key={key} className="rounded border border-neutral-200 p-2 dark:border-neutral-700"><div className="text-neutral-500 dark:text-neutral-400">{label}</div><b className="text-sm">{typeof data?.[key] === "number" ? String(data[key]) : "—"}</b></div>)}</div>
+    {health?.last_error_message && <div className="mt-2 break-all text-red-700 dark:text-red-300">Errore ({fmtDate(health.last_error_at)}): {health.last_error_message}</div>}
+  </div>;
+}
 type RoutingObservation = {
   id: string;
   bridge_id: string;
@@ -124,6 +154,33 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   const [bridgeSelections, setBridgeSelections] = useState<Record<string, string[]>>({});
   const [mappingDrafts, setMappingDrafts] = useState<Record<string, MappingDraft>>({});
   const [secret, setSecret] = useState<SecretState>(null);
+  const [healthSnapshot, setHealthSnapshot] = useState<{teamId: string; rows: Record<string, BridgeHealth>; refreshedAt: number}>({teamId: "", rows: {}, refreshedAt: 0});
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthNow, setHealthNow] = useState(Date.now);
+  useEffect(() => {
+    if (!teamId) return;
+    let cancelled = false;
+    let busy = false;
+    setHealthError(null);
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const {data, error} = await supabase.from("connected_bridges")
+          .select("id,last_heartbeat_at,bridge_version,runtime_state,last_error_at,last_error_message,health_payload")
+          .eq("team_id", teamId);
+        if (cancelled) return;
+        if (error) { setHealthError("Monitoraggio non aggiornato: " + error.message); return; }
+        setHealthSnapshot({teamId, rows: Object.fromEntries(((data || []) as BridgeHealth[]).map(row => [row.id, row])), refreshedAt: Date.now()});
+        setHealthError(null);
+      } catch {
+        if (!cancelled) setHealthError("Connessione al monitoraggio non disponibile.");
+      } finally { busy = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { setHealthNow(Date.now()); void refresh(); }, 10000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [teamId]);
 
   const load = useCallback(async () => {
     if (!teamId) return;
@@ -298,7 +355,9 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
       </div>
 
       <div className="border-t border-neutral-200 p-4 dark:border-neutral-800">
-        <div className="mb-3 font-black">Bridge Windows</div>
+        <div className="mb-1 font-black">Bridge Windows</div>
+        <div className="mb-3 text-xs text-neutral-500">Heartbeat ogni 30 secondi · Offline dopo 90 secondi · Monitoraggio aggiornato ogni 10 secondi</div>
+        {healthError && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300">{healthError} — eventuali dati visualizzati sono quelli dell'ultimo aggiornamento riuscito.</p>}
         {bundle.bridges.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nessun bridge registrato. Nel prossimo step la Bridge Key sostituirà la singola Device Key del programma Windows.</div> : <div className="grid gap-3 xl:grid-cols-2">
           {bundle.bridges.map((bridge) => <div key={bridge.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
             <div className="flex items-start justify-between gap-3">
@@ -306,7 +365,8 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
               {canEdit && <button disabled={savingId===`key-${bridge.id}`} onClick={() => void rotateBridgeKey(bridge)} className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1.5 text-xs font-bold dark:border-neutral-700"><KeyRound size={13}/>Ruota key</button>}
             </div>
             <div className="mt-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-              <div className="mb-2 text-xs font-bold uppercase text-neutral-500">Logger autorizzati</div>
+              <BridgeHealthCard bridge={bridge} health={healthSnapshot.teamId === teamId ? healthSnapshot.rows[bridge.id] : undefined} now={healthNow}/>
+              <div className="mb-2 mt-3 text-xs font-bold uppercase text-neutral-500">Logger autorizzati</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {bundle.devices.filter((d) => d.status === "active").map((d) => {
                   const selected = (bridgeSelections[bridge.id] || []).includes(d.id);

@@ -1,0 +1,49 @@
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version 2.0
+$sourceRoot = Split-Path -Parent $PSScriptRoot
+$root = Join-Path $env:LOCALAPPDATA "MotorsportManagement\AiMBridge"
+$app = Join-Path $root "app"
+$data = Join-Path $root "data"
+$node = Join-Path $root "runtime\node.exe"
+$files = @("src.mjs", "config.example.json", "windows\Status-AiM-Bridge.ps1")
+foreach ($required in @((Join-Path $app "src.mjs"), (Join-Path $app "windows\Stop-AiM-Bridge.ps1"), (Join-Path $data "config.json"), (Join-Path $data "bridge-key.dpapi"), $node)) {
+  if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Installazione Multi-Car non trovata o incompleta: $required" }
+}
+foreach ($file in $files) {
+  if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot $file) -PathType Leaf)) { throw "File aggiornamento mancante: $file" }
+}
+if (-not (Select-String -LiteralPath (Join-Path $sourceRoot "src.mjs") -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.1";' -Quiet)) { throw "Versione sorgente non corretta." }
+& $node --check (Join-Path $sourceRoot "src.mjs")
+if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi Node fallito." }
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app "windows\Stop-AiM-Bridge.ps1")
+Start-Sleep -Seconds 2
+$statusPath = Join-Path $data "status.json"
+if (Test-Path -LiteralPath $statusPath) {
+  $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
+  if ($status.PSObject.Properties['pid'] -and $status.pid) {
+    $proc = Get-Process -Id ([int]$status.pid) -ErrorAction SilentlyContinue
+    if ($proc -and $proc.ProcessName -match '^node$') { throw "Bridge ancora attivo. Arrestarlo prima di aggiornare." }
+  }
+}
+$backup = Join-Path $root ("backup-health-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Path $backup -Force | Out-Null
+foreach ($file in $files) {
+  $old = Join-Path $app $file
+  $dest = Join-Path $backup $file
+  New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+  if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination $dest -Force }
+}
+try {
+  foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $sourceRoot $file) -Destination (Join-Path $app $file) -Force }
+  & $node --check (Join-Path $app "src.mjs")
+  if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi installata fallito." }
+} catch {
+  foreach ($file in $files) {
+    $saved = Join-Path $backup $file
+    if (Test-Path -LiteralPath $saved) { Copy-Item -LiteralPath $saved -Destination (Join-Path $app $file) -Force }
+  }
+  throw
+}
+Write-Host "Upgrade P2.9.5.3.1 completato. Config, chiave DPAPI e dati invariati."
+Write-Host "Backup: $backup"
+Write-Host "Il Bridge resta fermo. Avviarlo dopo aver verificato il deploy web."

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseAimSession } from "./lib/aim-parser.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
-const BRIDGE_VERSION = "p2.9.5.2.4";
+const BRIDGE_VERSION = "p2.9.5.3.1";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const processStartedAt = new Date().toISOString();
 
@@ -45,6 +45,8 @@ const ignoreExistingOnFirstRun = config.ignoreExistingOnFirstRun !== false;
 const retryBaseMs = Math.max(30, Number(config.retryBaseSeconds || 60)) * 1000;
 const retryMaxMs = Math.max(retryBaseMs, Number(config.retryMaxSeconds || 3600) * 1000);
 const routingRetryMs = Math.max(15, Number(config.routingRetrySeconds || 60)) * 1000;
+const heartbeatSeconds = Number(config.heartbeatSeconds ?? 30);
+const heartbeatMs = (Number.isFinite(heartbeatSeconds) ? Math.min(30, Math.max(15, heartbeatSeconds)) : 30) * 1000;
 const allowUnvalidatedTimingProvider = config.allowUnvalidatedTimingProvider === true;
 const timingProvider = String(config.timingProvider || "auto");
 const productionImportPolicy = String(config.productionImportPolicy || AIM_PRODUCTION_POLICY_ID);
@@ -102,12 +104,67 @@ let bridgeStatus = {
   conflictFiles: 0,
   routingBlockedFiles: 0,
   policyBlockedFiles: 0,
+  lastHeartbeatAt: null,
+  lastHeartbeatErrorAt: null,
+  lastHeartbeatError: null,
 };
 
 function updateStatus(patch = {}) {
   bridgeStatus = { ...bridgeStatus, ...patch, updatedAt: new Date().toISOString() };
   try { writeJsonAtomic(statusPath, bridgeStatus); }
   catch (error) { console.error(`Status file non scrivibile: ${error instanceof Error ? error.message : error}`); }
+}
+
+function heartbeatPayload() {
+  return {
+    bridge_version: BRIDGE_VERSION,
+    machine_name: machineName,
+    state: bridgeStatus.state,
+    mode: bridgeStatus.mode,
+    pid: process.pid,
+    process_started_at: processStartedAt,
+    last_scan_at: bridgeStatus.lastScanAt,
+    last_success_at: bridgeStatus.lastSuccessAt,
+    last_error_at: bridgeStatus.lastErrorAt,
+    last_error: bridgeStatus.lastError,
+    discovered_files: bridgeStatus.discoveredFiles,
+    waiting_files: bridgeStatus.waitingFiles,
+    uploaded_files: bridgeStatus.uploadedFiles,
+    error_files: bridgeStatus.errorFiles,
+    needs_mapping_files: bridgeStatus.needsMappingFiles,
+    conflict_files: bridgeStatus.conflictFiles,
+    routing_blocked_files: bridgeStatus.routingBlockedFiles,
+    policy_blocked_files: bridgeStatus.policyBlockedFiles,
+  };
+}
+
+let heartbeatBusy = false;
+async function sendHeartbeat() {
+  if (dryRun || heartbeatBusy) return;
+  heartbeatBusy = true;
+  try {
+    const result = await postJson(
+      "/api/connected/bridge-heartbeat",
+      { "x-bridge-key": String(bridgeKey) },
+      heartbeatPayload(),
+      AbortSignal.timeout(12000),
+    );
+    if (!result.response.ok || result.data?.ok !== true) {
+      throw new Error(`Heartbeat ${result.response.status}: ${JSON.stringify(result.data)}`);
+    }
+    updateStatus({
+      lastHeartbeatAt: new Date().toISOString(),
+      lastHeartbeatErrorAt: null,
+      lastHeartbeatError: null,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    updateStatus({
+      lastHeartbeatErrorAt: new Date().toISOString(),
+      lastHeartbeatError: message,
+    });
+    console.error(`Heartbeat server non riuscito: ${message}`);
+  } finally { heartbeatBusy = false; }
 }
 
 function listAimFiles(folder) {
@@ -211,11 +268,12 @@ function buildRoutingIdentity(parsed, hash, filePath) {
   return identity;
 }
 
-async function postJson(path, headers, body) {
+async function postJson(path, headers, body, signal) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
+    signal,
   });
   const text = await response.text();
   let data;
@@ -498,12 +556,27 @@ process.on("SIGTERM", () => {
   process.exit(0);
 });
 
-await scan();
-if (!once && !explicitFile) {
-  setInterval(() => { scan().catch((error) => {
+let scanBusy = false;
+async function safeScan() {
+  if (scanBusy) return;
+  scanBusy = true;
+  try { await scan(); }
+  catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(message);
     updateStatus({ state: "error", lastErrorAt: new Date().toISOString(), lastError: message });
-  }); }, scanIntervalMs);
+    if (once || explicitFile) throw error;
+  } finally { scanBusy = false; }
+}
+if (!once && !explicitFile) {
+  if (!dryRun) {
+    void sendHeartbeat();
+    setInterval(() => { void sendHeartbeat(); }, heartbeatMs);
+  }
+  await safeScan();
+  setInterval(() => { void safeScan(); }, scanIntervalMs);
   setInterval(() => updateStatus({}), 30000);
+} else {
+  await safeScan();
+  // One-shot imports must not advertise a persistent online watcher.
 }

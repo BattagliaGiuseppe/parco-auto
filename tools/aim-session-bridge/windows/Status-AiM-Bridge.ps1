@@ -23,6 +23,8 @@ if (-not (Test-Path -LiteralPath $statusPath)) {
   Write-Host "Ultima scansione: $($s.lastScanAt)"
   Write-Host "Ultimo successo: $($s.lastSuccessAt)"
   Write-Host "Ultimo errore  : $($s.lastError)"
+  Write-Host "Heartbeat server: $($s.lastHeartbeatAt)"
+  Write-Host "Errore heartbeat: $($s.lastHeartbeatError)"
   Write-Host "File rilevati  : $($s.discoveredFiles)"
   Write-Host "Baseline ignorati: $($s.baselineIgnoredFiles)"
   Write-Host "Importati      : $($s.uploadedFiles)"
