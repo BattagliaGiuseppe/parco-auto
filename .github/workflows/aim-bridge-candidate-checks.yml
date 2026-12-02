@@ -1,0 +1,39 @@
+name: AiM Bridge candidate checks
+on:
+  push:
+    branches: [p2.9.5.3.4-bridge-resilience]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: node --check tools/aim-session-bridge/src.mjs
+      - run: node --check tools/aim-session-bridge/lib/aim-parse-worker.mjs
+      - run: node --check tools/aim-session-bridge/lib/aim-official-dll-provider.mjs
+      - run: node tools/aim-session-bridge/tests/aim-parse-worker.test.mjs
+      - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
+      - run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; const r=buildAimBridgePackage(); if(r.version!=='p2.9.5.3.4'||!r.upgrade_from.includes('p2.9.5.3.3'))process.exit(1);"
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: npm ci
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SUPABASE_URL: 'https://example.invalid'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-build-only-not-a-real-key'
