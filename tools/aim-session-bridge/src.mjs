@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseAimSession } from "./lib/aim-parser.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
-const BRIDGE_VERSION = "p2.9.5.3.1";
+const BRIDGE_VERSION = "p2.9.5.3.2";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const processStartedAt = new Date().toISOString();
 

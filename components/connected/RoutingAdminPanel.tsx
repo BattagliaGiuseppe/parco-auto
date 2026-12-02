@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, KeyRound, Plus, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { Copy, Download, KeyRound, Plus, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 
 type RoutingCar = { id: string; name: string; chassis_number?: string | null };
@@ -39,6 +39,57 @@ type BridgeHealth = {
   last_error_message: string | null;
   health_payload: Record<string, unknown> | null;
 };
+type BridgeRelease = {
+  version: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  upgrade_from: string[];
+};
+const BRIDGE_DOWNLOAD = "/api/connected/bridge-release/download";
+function validBridgeRelease(value: unknown): value is BridgeRelease {
+  if (!value || typeof value !== "object") return false;
+  const r = value as Partial<BridgeRelease>;
+  return typeof r.version === "string" && /^p\d+(\.\d+)+$/.test(r.version)
+    && typeof r.filename === "string" && /^MM_AiM_Bridge_P[\d.]+\.zip$/.test(r.filename)
+    && typeof r.sha256 === "string" && /^[a-f0-9]{64}$/.test(r.sha256)
+    && typeof r.size_bytes === "number" && Number.isSafeInteger(r.size_bytes) && r.size_bytes > 0
+    && Array.isArray(r.upgrade_from) && r.upgrade_from.every(v => typeof v === "string");
+}
+function BridgeDistribution({release, failed}: {release: BridgeRelease | null; failed: boolean}) {
+  return <section className="mb-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <div className="font-black">AiM Bridge per Windows</div>
+        <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">Installer dedicato · Windows x64 · nessun account GitHub richiesto</div>
+        {release ? <div className="mt-2 text-sm font-bold">Versione {release.version.toUpperCase()} · {(release.size_bytes / 1024).toFixed(0)} KB</div> : <div className="mt-2 text-xs text-neutral-500">{failed ? "Pacchetto non verificato. Il controllo si ripeterà automaticamente." : "Verifica pacchetto in corso…"}</div>}
+      </div>
+      {release && <a href={BRIDGE_DOWNLOAD} download={release.filename} className="inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 px-4 py-3 text-sm font-bold text-white dark:bg-white dark:text-neutral-950"><Download size={16}/>Scarica Bridge Windows</a>}
+    </div>
+    <div className="mt-4 grid gap-3 md:grid-cols-2">
+      <div className="rounded-lg bg-neutral-50 p-3 text-xs dark:bg-neutral-900">
+        <b>Prima installazione</b>
+        <ol className="mt-2 list-decimal space-y-1 pl-4">
+          <li>Crea un nuovo Bridge e autorizza i logger necessari.</li>
+          <li>Scarica ed estrai tutto lo ZIP. Esegui <code>INSTALL_WINDOWS.bat</code>.</li>
+          <li>Seleziona la cartella Race Studio, incolla la Bridge Key e verifica Online.</li>
+        </ol>
+        <p className="mt-2 text-neutral-500 dark:text-neutral-400">Il setup scarica Node e il provider ufficiale AiM. I file già presenti non vengono importati automaticamente.</p>
+      </div>
+      <div className="rounded-lg bg-neutral-50 p-3 text-xs dark:bg-neutral-900">
+        <b>PC già configurato</b>
+        <ol className="mt-2 list-decimal space-y-1 pl-4">
+          <li>Scarica ed estrai tutto lo ZIP sul PC da aggiornare.</li>
+          <li>Esegui <code>UPDATE_WINDOWS.bat</code>, non il primo installer.</li>
+          <li>Dal menu Start avvia AiM Bridge e controlla la nuova versione.</li>
+        </ol>
+        <p className="mt-2 text-neutral-500 dark:text-neutral-400">Backup automatico; chiave, configurazione e baseline conservate. Nessun aggiornamento silenzioso.</p>
+        {release && <p className="mt-2">Aggiornabile da: {release.upgrade_from.map(v=>v.toUpperCase()).join(", ")}.</p>}
+      </div>
+    </div>
+    {release && <details className="mt-3 text-xs text-neutral-500 dark:text-neutral-400"><summary className="cursor-pointer">Integrità pacchetto · SHA-256</summary><code className="mt-2 block break-all">{release.sha256}</code><p className="mt-1">Verifica facoltativa con Get-FileHash in Windows. Il pacchetto non è firmato Authenticode: scaricalo solo dalla piattaforma ufficiale.</p></details>}
+  </section>;
+}
 function healthLabel(bridge: RoutingBridge, health: BridgeHealth | undefined, now: number) {
   if (bridge.status !== "active") return { label: bridge.status === "revoked" ? "Revocato" : "Disabilitato", style: "bg-neutral-200 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200" };
   const last = health?.last_heartbeat_at ? Date.parse(health.last_heartbeat_at) : NaN;
@@ -47,13 +98,18 @@ function healthLabel(bridge: RoutingBridge, health: BridgeHealth | undefined, no
   if (health?.runtime_state === "error" || health?.last_error_message || Number(health?.health_payload?.error_files || 0) > 0) return { label: "Online · errori", style: "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200" };
   return { label: "Online", style: "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200" };
 }
-function BridgeHealthCard({bridge, health, now}: {bridge: RoutingBridge; health?: BridgeHealth; now: number}) {
+function BridgeHealthCard({bridge, health, now, release}: {bridge: RoutingBridge; health?: BridgeHealth; now: number; release: BridgeRelease | null}) {
   const state = healthLabel(bridge, health, now);
   const counters = [["discovered_files", "Rilevati"], ["waiting_files", "In attesa"], ["uploaded_files", "Importati"], ["error_files", "Errori"], ["needs_mapping_files", "Da associare"], ["conflict_files", "Conflitti"], ["routing_blocked_files", "Routing bloccato"], ["policy_blocked_files", "Policy bloccata"]] as const;
   const data = health?.health_payload;
   const date = (key: string) => typeof data?.[key] === "string" && Number.isFinite(Date.parse(data[key] as string)) ? fmtDate(data[key] as string) : "—";
   return <div className="mt-3 rounded-lg bg-neutral-50 p-3 text-xs dark:bg-neutral-900">
     <div className="flex flex-wrap items-center justify-between gap-2"><span className={`rounded-full px-2 py-1 font-bold ${state.style}`}>{state.label}</span><span>Versione: {health?.bridge_version || "—"}</span></div>
+    {release && bridge.status === "active" && <div className="mt-2">
+      {health?.bridge_version === release.version ? <span className="font-semibold text-emerald-700 dark:text-emerald-300">Versione aggiornata (ultima comunicata)</span> :
+        health?.bridge_version && release.upgrade_from.includes(health.bridge_version) ? <a href={BRIDGE_DOWNLOAD} download={release.filename} className="inline-flex items-center gap-1 font-bold text-amber-800 underline dark:text-amber-200"><Download size={13}/>Aggiornamento disponibile: {release.version.toUpperCase()}</a> :
+        <span className="text-neutral-500 dark:text-neutral-400">{health?.bridge_version ? "Verifica manualmente la compatibilità della versione installata prima di aggiornare." : "Versione non comunicata: verifica AiM Bridge - Stato sul PC prima di aggiornare."}</span>}
+    </div>}
     <div className="mt-2 text-neutral-600 dark:text-neutral-300">Heartbeat: {fmtDate(health?.last_heartbeat_at)} · Stato: {health?.runtime_state || "—"}</div>
     <div className="mt-1 text-neutral-600 dark:text-neutral-300">Scansione: {date("last_scan_at")} · Ultimo import: {date("last_success_at")}</div>
     <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{counters.map(([key,label])=><div key={key} className="rounded border border-neutral-200 p-2 dark:border-neutral-700"><div className="text-neutral-500 dark:text-neutral-400">{label}</div><b className="text-sm">{typeof data?.[key] === "number" ? String(data[key]) : "—"}</b></div>)}</div>
@@ -157,6 +213,30 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   const [healthSnapshot, setHealthSnapshot] = useState<{teamId: string; rows: Record<string, BridgeHealth>; refreshedAt: number}>({teamId: "", rows: {}, refreshedAt: 0});
   const [healthError, setHealthError] = useState<string | null>(null);
   const [healthNow, setHealthNow] = useState(Date.now);
+  const [release, setRelease] = useState<BridgeRelease | null>(null);
+  const [releaseFailed, setReleaseFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    let active: AbortController | null = null;
+    const refreshRelease = async () => {
+      if (active) return;
+      const controller = new AbortController();
+      active = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch("/api/connected/bridge-release", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Release non disponibile");
+        const data: unknown = await response.json();
+        if (!validBridgeRelease(data)) throw new Error("Release non valida");
+        if (!cancelled) { setRelease(data); setReleaseFailed(false); }
+      } catch {
+        if (!cancelled) { setRelease(null); setReleaseFailed(true); }
+      } finally { window.clearTimeout(timeout); active = null; }
+    };
+    void refreshRelease();
+    const timer = window.setInterval(() => { void refreshRelease(); }, 60000);
+    return () => { cancelled = true; active?.abort(); window.clearInterval(timer); };
+  }, []);
   useEffect(() => {
     if (!teamId) return;
     let cancelled = false;
@@ -357,15 +437,16 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
       <div className="border-t border-neutral-200 p-4 dark:border-neutral-800">
         <div className="mb-1 font-black">Bridge Windows</div>
         <div className="mb-3 text-xs text-neutral-500">Heartbeat ogni 30 secondi · Offline dopo 90 secondi · Monitoraggio aggiornato ogni 10 secondi</div>
+        <BridgeDistribution release={release} failed={releaseFailed}/>
         {healthError && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300">{healthError} — eventuali dati visualizzati sono quelli dell'ultimo aggiornamento riuscito.</p>}
-        {bundle.bridges.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nessun bridge registrato. Nel prossimo step la Bridge Key sostituirà la singola Device Key del programma Windows.</div> : <div className="grid gap-3 xl:grid-cols-2">
+        {bundle.bridges.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nessun bridge registrato. Crea un nuovo Bridge per associare il PC e generare la sua chiave personale.</div> : <div className="grid gap-3 xl:grid-cols-2">
           {bundle.bridges.map((bridge) => <div key={bridge.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
             <div className="flex items-start justify-between gap-3">
               <div><div className="font-black">{bridge.name}</div><div className="mt-1 text-xs text-neutral-500">{bridge.machine_name || "PC non ancora identificato"} · key {bridge.active_key_prefix || "—"}</div><div className="mt-1 text-xs text-neutral-500">Ultimo contatto: {fmtDate(bridge.last_seen_at)} · Coda: {bridge.pending_count}</div></div>
               {canEdit && <button disabled={savingId===`key-${bridge.id}`} onClick={() => void rotateBridgeKey(bridge)} className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1.5 text-xs font-bold dark:border-neutral-700"><KeyRound size={13}/>Ruota key</button>}
             </div>
             <div className="mt-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-              <BridgeHealthCard bridge={bridge} health={healthSnapshot.teamId === teamId ? healthSnapshot.rows[bridge.id] : undefined} now={healthNow}/>
+              <BridgeHealthCard bridge={bridge} health={healthSnapshot.teamId === teamId ? healthSnapshot.rows[bridge.id] : undefined} now={healthNow} release={release}/>
               <div className="mb-2 mt-3 text-xs font-bold uppercase text-neutral-500">Logger autorizzati</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {bundle.devices.filter((d) => d.status === "active").map((d) => {

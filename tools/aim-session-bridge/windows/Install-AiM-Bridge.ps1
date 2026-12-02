@@ -136,6 +136,7 @@ function Write-Config([string]$Folder) {
     bridgeKeyEnv = "MM_BRIDGE_KEY"
     machineName = $env:COMPUTERNAME
     routingRetrySeconds = 60
+    heartbeatSeconds = 30
     timingProvider = "auto"
     aimDllPath = ""
     allowUnvalidatedTimingProvider = $false
@@ -184,11 +185,15 @@ function Start-Bridge {
 }
 
 Write-Host "============================================================"
-Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.2.4"
+Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.3.2"
 Write-Host "============================================================"
 Write-Host "Installazione per utente Windows: $env:USERNAME"
 Write-Host "Cartella: $installRoot"
 
+# Never overwrite an existing registration or baseline with a fresh installation.
+if ((Test-Path -LiteralPath $configPath) -or (Test-Path -LiteralPath $secretPath) -or (Test-Path -LiteralPath $statePath)) {
+  throw "Bridge gia' configurato (o installazione parziale). Non reinstallare: usa UPDATE_WINDOWS.bat per una installazione Multi-Car esistente."
+}
 Copy-BridgeApp
 Ensure-PortableNode
 Ensure-Dependencies

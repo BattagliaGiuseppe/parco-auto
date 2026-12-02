@@ -1,0 +1,32 @@
+MOTORSPORT MANAGEMENT - AiM BRIDGE WINDOWS P2.9.5.3.2
+===================================================
+Requisiti: Windows x64, connessione internet, account Windows dedicato
+o abituale di Race Studio. Non servono Node.js installato o GitHub.
+
+NUOVO PC
+1. Estrai TUTTO lo ZIP in una cartella.
+2. Nella webapp apri Dispositivi connessi > Routing AiM multi-auto.
+3. Crea un nuovo Bridge e autorizza i logger necessari. Copia la Bridge
+   Key senza condividerla. Non usare la chiave di un altro PC.
+4. Avvia INSTALL_WINDOWS.bat (non l'aggiornamento).
+5. Seleziona la cartella Race Studio contenente XRK/XRZ e incolla la chiave
+   quando richiesto. Il setup scarica Node e il provider ufficiale AiM.
+6. Il Bridge parte in background. I file gia' presenti diventano baseline
+   e non sono importati automaticamente. Cerca AiM Bridge - Stato nel
+   menu Start, poi verifica Online nella webapp.
+
+PC GIA' CONFIGURATO
+Aggiornamento supportato da P2.9.5.2.4 e P2.9.5.3.1.
+1. Estrai TUTTO lo ZIP e avvia UPDATE_WINDOWS.bat.
+2. Il setup controlla la versione, arresta il Bridge, crea un backup
+   dei file sostituiti e verifica la sintassi Node.
+3. Non cambia la configurazione, la chiave DPAPI, la baseline, i dati
+   o il provider AiM. Non eseguire INSTALL_WINDOWS.bat su questo PC.
+4. Cerca AiM Bridge - Avvia nel menu Start. Verifica P2.9.5.3.2 e Online.
+5. Se fallisce, conserva il messaggio e il backup; non cancellare dati.
+
+L'aggiornamento e' volontario; nessun aggiornamento silenzioso.
+Il pacchetto contiene solo il software, nessuna chiave o telemetria.
+Le DLL ufficiali AiM non sono ridistribuite nello ZIP.
+Il checksum SHA-256 dello ZIP e' disponibile nella webapp.
+Non e' un installer firmato Authenticode: scaricalo dalla piattaforma ufficiale.
