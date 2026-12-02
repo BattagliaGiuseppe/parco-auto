@@ -32,6 +32,7 @@ type RoutingBridge = {
 };
 type BridgeHealth = {
   id: string;
+  status: RoutingBridge["status"];
   last_heartbeat_at: string | null;
   bridge_version: string | null;
   runtime_state: string | null;
@@ -39,6 +40,86 @@ type BridgeHealth = {
   last_error_message: string | null;
   health_payload: Record<string, unknown> | null;
 };
+type BridgeHealthEvent = {
+  id: string;
+  bridge_id: string;
+  event_type: string;
+  occurred_at: string;
+  recorded_at: string;
+  detail: Record<string, unknown> | null;
+};
+const HEALTH_EVENT_LABELS: Record<string,string> = {
+  heartbeat_first: "Heartbeat ricevuto",
+  offline_inferred: "Offline (soglia heartbeat)",
+  reconnected: "Comunicazione ripristinata",
+  error_detected: "Anomalia rilevata",
+  error_cleared: "Anomalia rientrata",
+  version_changed: "Versione comunicata / aggiornata",
+  disabled: "Bridge sospeso",
+  enabled: "Bridge riabilitato",
+  revoked: "Bridge revocato",
+};
+function diagnosticNumber(data: Record<string, unknown> | null | undefined, key: string): number | null {
+  const value = data?.[key];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+function diagnosticReport(bridge: RoutingBridge, health: BridgeHealth | undefined, events: BridgeHealthEvent[], now: number) {
+  const data = health?.health_payload;
+  const counts = Object.fromEntries(["discovered_files","waiting_files","uploaded_files","error_files","needs_mapping_files","conflict_files","routing_blocked_files","policy_blocked_files","watch_folders_total","watch_folders_available"].map(key=>[key,diagnosticNumber(data,key)]));
+  const iso = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
+  const version = health?.bridge_version && /^p\d+(\.\d+)+$/.test(health.bridge_version) ? health.bridge_version : null;
+  const state = health?.runtime_state;
+  const report = {
+    report_schema: "mm_bridge_diagnostic_v1",
+    generated_at: new Date().toISOString(),
+    administrative_status: bridge.status,
+    connection_status: healthLabel(bridge,health,now).label,
+    bridge_version: version,
+    runtime_state: state && ["starting","running","scanning","processing","idle","error","stopped"].includes(state) ? state : null,
+    last_heartbeat_at: iso(health?.last_heartbeat_at),
+    last_scan_at: iso(data?.last_scan_at),
+    last_success_at: iso(data?.last_success_at),
+    last_error_at: iso(health?.last_error_at),
+    current_error: Boolean(health?.last_error_message),
+    counters: counts,
+    aim_dll_present: typeof data?.aim_dll_present === "boolean" ? data.aim_dll_present : null,
+    timing_provider: ["auto","aim_official_dll","aim_xrk"].includes(String(data?.timing_provider)) ? data?.timing_provider : null,
+    recent_events: events.filter(e=>Object.prototype.hasOwnProperty.call(HEALTH_EVENT_LABELS,e.event_type)).map(e=>({type:e.event_type,occurred_at:iso(e.occurred_at),recorded_at:iso(e.recorded_at)})),
+    limitations: "Snapshot, no credentials, paths, raw error messages or telemetry. DLL presence does not prove successful parsing. Offline intervals are inferred from heartbeat gaps and recorded after reconnect.",
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "MM_Bridge_Diagnostic_" + new Date().toISOString().slice(0,10) + ".json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function BridgeDiagnostics({bridge,health,events,historyReady,now}: {bridge:RoutingBridge;health?:BridgeHealth;events:BridgeHealthEvent[];historyReady:boolean;now:number}) {
+  const data = health?.health_payload;
+  const total = diagnosticNumber(data,"watch_folders_total");
+  const available = diagnosticNumber(data,"watch_folders_available");
+  const dll = typeof data?.aim_dll_present === "boolean" ? data.aim_dll_present : null;
+  return <div className="mt-3 space-y-3">
+    <div className="rounded-lg border border-neutral-200 p-3 text-xs dark:border-neutral-700">
+      <div className="flex flex-wrap items-center justify-between gap-2"><b>Diagnostica locale</b>
+        <button type="button" disabled={!health || !historyReady} onClick={()=>diagnosticReport(bridge,health,events,now)} className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1.5 font-bold disabled:opacity-40 dark:border-neutral-600"><Download size={13}/>Report JSON</button>
+      </div>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <div>Cartelle accessibili: <b className={total!==null && (total===0 || (available!==null && available<total)) ? "text-amber-800 dark:text-amber-200" : ""}>{total===null || available===null ? "Non comunicato" : available+" / "+total}</b></div>
+        <div>DLL AiM: <b className={dll===false ? "text-amber-800 dark:text-amber-200" : ""}>{dll===null ? "Non comunicato" : dll ? "File presenti" : "Non rilevata"}</b></div>
+        <div>Provider configurato: <b>{typeof data?.timing_provider==="string" ? data.timing_provider : "—"}</b></div>
+      </div>
+      <p className="mt-2 text-neutral-500 dark:text-neutral-400">Ultimo controllo comunicato. La presenza dei file DLL non certifica la lettura delle sessioni. Il report esclude chiavi, percorsi locali, messaggi di errore completi e telemetria.</p>
+    </div>
+    <details className="rounded-lg border border-neutral-200 p-3 text-xs dark:border-neutral-700">
+      <summary className="cursor-pointer font-bold">Storico operativo ({events.length})</summary>
+      {!historyReady ? <p className="mt-2 text-neutral-500">Storico in attesa di aggiornamento.</p> : events.length===0 ? <p className="mt-2 text-neutral-500">Nessun evento registrato dopo l'attivazione dello storico.</p> : <div className="mt-2 max-h-60 space-y-2 overflow-auto">{events.map(event=><div key={event.id} className="flex flex-wrap items-start justify-between gap-2 border-b border-neutral-200 pb-2 dark:border-neutral-700"><div><b>{HEALTH_EVENT_LABELS[event.event_type] || "Evento operativo"}</b>{event.event_type==="offline_inferred" && <div className="text-neutral-500">Stimato al superamento della soglia di 90 secondi.</div>}</div><span className="text-neutral-500">{fmtDate(event.occurred_at)}</span></div>)}</div>}
+      <p className="mt-2 text-neutral-500 dark:text-neutral-400">Ultimi eventi disponibili tra i 100 più recenti del team. Le interruzioni concluse sono registrate al successivo heartbeat, non all'istante esatto dello spegnimento.</p>
+    </details>
+  </div>;
+}
 type BridgeRelease = {
   version: string;
   filename: string;
@@ -176,7 +257,7 @@ const emptyBundle: RoutingBundle = {
 };
 
 function fmtDate(value?: string | null) {
-  if (!value) return "—";
+  if (!value || !Number.isFinite(Date.parse(value))) return "—";
   return new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
 }
 function identityText(identity: Record<string, unknown>, ...keys: string[]) {
@@ -213,6 +294,10 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   const [healthSnapshot, setHealthSnapshot] = useState<{teamId: string; rows: Record<string, BridgeHealth>; refreshedAt: number}>({teamId: "", rows: {}, refreshedAt: 0});
   const [healthError, setHealthError] = useState<string | null>(null);
   const [healthNow, setHealthNow] = useState(Date.now);
+  const [historySnapshot,setHistorySnapshot] = useState<{teamId:string;rows:BridgeHealthEvent[]}>({teamId:"",rows:[]});
+  const [historyError,setHistoryError] = useState<string|null>(null);
+  const [statusSaving,setStatusSaving] = useState<string|null>(null);
+  const [healthRefresh,setHealthRefresh] = useState(0);
   const [release, setRelease] = useState<BridgeRelease | null>(null);
   const [releaseFailed, setReleaseFailed] = useState(false);
   useEffect(() => {
@@ -242,25 +327,35 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
     let cancelled = false;
     let busy = false;
     setHealthError(null);
+    setHistoryError(null);
     const refresh = async () => {
       if (busy) return;
       busy = true;
       try {
-        const {data, error} = await supabase.from("connected_bridges")
-          .select("id,last_heartbeat_at,bridge_version,runtime_state,last_error_at,last_error_message,health_payload")
-          .eq("team_id", teamId);
+        const [healthR,historyR] = await Promise.all([
+          supabase.from("connected_bridges")
+            .select("id,status,last_heartbeat_at,bridge_version,runtime_state,last_error_at,last_error_message,health_payload")
+            .eq("team_id",teamId),
+          supabase.from("connected_bridge_health_events")
+            .select("id,bridge_id,event_type,occurred_at,recorded_at,detail")
+            .eq("team_id",teamId).order("occurred_at",{ascending:false}).limit(100),
+        ]);
         if (cancelled) return;
-        if (error) { setHealthError("Monitoraggio non aggiornato: " + error.message); return; }
-        setHealthSnapshot({teamId, rows: Object.fromEntries(((data || []) as BridgeHealth[]).map(row => [row.id, row])), refreshedAt: Date.now()});
-        setHealthError(null);
+        if (healthR.error) setHealthError("Monitoraggio non aggiornato: "+healthR.error.message);
+        else {
+          setHealthSnapshot({teamId, rows:Object.fromEntries(((healthR.data || []) as BridgeHealth[]).map(row=>[row.id,row])),refreshedAt:Date.now()});
+          setHealthError(null);
+        }
+        if (historyR.error) setHistoryError("Storico non aggiornato: "+historyR.error.message);
+        else { setHistorySnapshot({teamId,rows:(historyR.data || []) as BridgeHealthEvent[]}); setHistoryError(null); }
       } catch {
-        if (!cancelled) setHealthError("Connessione al monitoraggio non disponibile.");
+        if (!cancelled) { setHealthError("Connessione al monitoraggio non disponibile."); setHistoryError("Connessione allo storico non disponibile."); }
       } finally { busy = false; }
     };
     void refresh();
     const timer = window.setInterval(() => { setHealthNow(Date.now()); void refresh(); }, 10000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [teamId]);
+  }, [teamId,healthRefresh]);
 
   const load = useCallback(async () => {
     if (!teamId) return;
@@ -346,6 +441,32 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   const currentAliases = useMemo(() => bundle.aliases.filter((a) => !a.valid_to), [bundle.aliases]);
   const currentAssignments = useMemo(() => bundle.assignments.filter((a) => !a.valid_to), [bundle.assignments]);
 
+  const liveBridges = useMemo(()=>bundle.bridges.map(b=>{
+    const row = healthSnapshot.teamId===teamId ? healthSnapshot.rows[b.id] : undefined;
+    return row ? {...b,status:row.status} : b;
+  }),[bundle.bridges,healthSnapshot,teamId]);
+
+  async function toggleBridgeStatus(bridge: RoutingBridge) {
+    if (!canEdit || statusSaving || bridge.status==="revoked") return;
+    const target = bridge.status==="active" ? "disabled" : "active";
+    const prompt = target==="disabled" ? "Sospendere "+bridge.name+"? Le nuove richieste saranno bloccate. Non si arresta il PC e un'importazione già in corso potrebbe completarsi." : "Riabilitare "+bridge.name+" con la stessa Bridge Key?";
+    if (!confirm(prompt)) return;
+    setStatusSaving(bridge.id);
+    setError(null);
+    try {
+      const {error:rpcError} = await supabase.rpc("set_connected_bridge_status",{p_team_id:teamId,p_bridge_id:bridge.id,p_status:target});
+      if (rpcError) { setError(rpcError.message); return; }
+      setBundle(prev=>({...prev,bridges:prev.bridges.map(b=>b.id===bridge.id ? {...b,status:target}:b)}));
+      setHealthSnapshot(prev=>{
+        if (prev.teamId!==teamId || !prev.rows[bridge.id]) return prev;
+        const row = prev.rows[bridge.id];
+        return {...prev,rows:{...prev.rows,[bridge.id]:{...row,status:target,...(target==="active" ? {last_heartbeat_at:null,runtime_state:null,last_error_message:null,health_payload:{}} : {})}}};
+      });
+      setHealthRefresh(v=>v+1);
+    } catch { setError("Impossibile aggiornare lo stato del Bridge."); }
+    finally { setStatusSaving(null); }
+  }
+
   async function createBridge() {
     if (!canEdit || !bridgeForm.name.trim()) return;
     setSavingId("create-bridge"); setError(null);
@@ -428,7 +549,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
       {error && <div className="m-4 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{error}</div>}
 
       <div className="grid gap-3 p-4 sm:grid-cols-4">
-        <div className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"><div className="text-xs font-bold uppercase text-neutral-500">Bridge attivi</div><div className="mt-1 text-2xl font-black">{bundle.stats.bridges}</div></div>
+        <div className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"><div className="text-xs font-bold uppercase text-neutral-500">Bridge attivi</div><div className="mt-1 text-2xl font-black">{liveBridges.filter(b=>b.status==="active").length}</div></div>
         <div className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"><div className="text-xs font-bold uppercase text-neutral-500">Da associare</div><div className="mt-1 text-2xl font-black text-amber-700 dark:text-amber-300">{bundle.stats.needs_mapping}</div></div>
         <div className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"><div className="text-xs font-bold uppercase text-neutral-500">Conflitti</div><div className="mt-1 text-2xl font-black text-red-700 dark:text-red-300">{bundle.stats.conflicts}</div></div>
         <div className="rounded-xl border border-neutral-200 p-3 dark:border-neutral-800"><div className="text-xs font-bold uppercase text-neutral-500">Risolti</div><div className="mt-1 text-2xl font-black text-emerald-700 dark:text-emerald-300">{bundle.stats.resolved}</div></div>
@@ -439,14 +560,22 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
         <div className="mb-3 text-xs text-neutral-500">Heartbeat ogni 30 secondi · Offline dopo 90 secondi · Monitoraggio aggiornato ogni 10 secondi</div>
         <BridgeDistribution release={release} failed={releaseFailed}/>
         {healthError && <p className="mb-3 text-xs text-amber-700 dark:text-amber-300">{healthError} — eventuali dati visualizzati sono quelli dell'ultimo aggiornamento riuscito.</p>}
-        {bundle.bridges.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nessun bridge registrato. Crea un nuovo Bridge per associare il PC e generare la sua chiave personale.</div> : <div className="grid gap-3 xl:grid-cols-2">
-          {bundle.bridges.map((bridge) => <div key={bridge.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+        {historyError && <p className="mb-3 text-xs text-amber-800 dark:text-amber-200">{historyError}</p>}
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[["Registrati",liveBridges.length],["Online",liveBridges.filter(b=>healthLabel(b,healthSnapshot.teamId===teamId?healthSnapshot.rows[b.id]:undefined,healthNow).label.startsWith("Online")).length],["Offline",liveBridges.filter(b=>healthLabel(b,healthSnapshot.teamId===teamId?healthSnapshot.rows[b.id]:undefined,healthNow).label==="Offline").length],["Sospesi / revocati",liveBridges.filter(b=>b.status!=="active").length]].map(([label,count])=><div key={label} className="rounded-lg border border-neutral-200 p-2 text-xs dark:border-neutral-800"><div className="text-neutral-500">{label}</div><b className="text-lg">{count}</b></div>)}
+        </div>
+        {liveBridges.length === 0 ? <div className="rounded-xl border border-dashed border-neutral-300 p-4 text-sm text-neutral-500 dark:border-neutral-700">Nessun bridge registrato. Crea un nuovo Bridge per associare il PC e generare la sua chiave personale.</div> : <div className="grid gap-3 xl:grid-cols-2">
+          {liveBridges.map((bridge) => <div key={bridge.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
             <div className="flex items-start justify-between gap-3">
               <div><div className="font-black">{bridge.name}</div><div className="mt-1 text-xs text-neutral-500">{bridge.machine_name || "PC non ancora identificato"} · key {bridge.active_key_prefix || "—"}</div><div className="mt-1 text-xs text-neutral-500">Ultimo contatto: {fmtDate(bridge.last_seen_at)} · Coda: {bridge.pending_count}</div></div>
-              {canEdit && <button disabled={savingId===`key-${bridge.id}`} onClick={() => void rotateBridgeKey(bridge)} className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1.5 text-xs font-bold dark:border-neutral-700"><KeyRound size={13}/>Ruota key</button>}
+              {canEdit && <div className="flex shrink-0 flex-col gap-2">
+                {bridge.status!=="revoked" && <button type="button" disabled={statusSaving!==null || Boolean(healthError) || healthSnapshot.teamId!==teamId || !healthSnapshot.rows[bridge.id]} onClick={()=>void toggleBridgeStatus(bridge)} className="rounded-lg border border-neutral-300 px-2 py-1.5 text-xs font-bold disabled:opacity-40 dark:border-neutral-700">{statusSaving===bridge.id ? "Attendere…" : bridge.status==="active" ? "Sospendi" : "Riabilita"}</button>}
+                <button disabled={savingId===`key-${bridge.id}` || bridge.status==="revoked"} onClick={() => void rotateBridgeKey(bridge)} className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 px-2 py-1.5 text-xs font-bold disabled:opacity-40 dark:border-neutral-700"><KeyRound size={13}/>Ruota key</button>
+              </div>}
             </div>
             <div className="mt-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
               <BridgeHealthCard bridge={bridge} health={healthSnapshot.teamId === teamId ? healthSnapshot.rows[bridge.id] : undefined} now={healthNow} release={release}/>
+              <BridgeDiagnostics bridge={bridge} health={healthSnapshot.teamId===teamId?healthSnapshot.rows[bridge.id]:undefined} events={historySnapshot.teamId===teamId?historySnapshot.rows.filter(e=>e.bridge_id===bridge.id):[]} historyReady={historySnapshot.teamId===teamId && !historyError} now={healthNow}/>
               <div className="mb-2 mt-3 text-xs font-bold uppercase text-neutral-500">Logger autorizzati</div>
               <div className="grid gap-2 sm:grid-cols-2">
                 {bundle.devices.filter((d) => d.status === "active").map((d) => {

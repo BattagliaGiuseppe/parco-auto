@@ -185,7 +185,7 @@ function Start-Bridge {
 }
 
 Write-Host "============================================================"
-Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.3.2"
+Write-Host " Motorsport Management - AiM Bridge Setup P2.9.5.3.3"
 Write-Host "============================================================"
 Write-Host "Installazione per utente Windows: $env:USERNAME"
 Write-Host "Cartella: $installRoot"

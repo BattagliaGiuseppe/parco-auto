@@ -34,6 +34,9 @@ if (-not (Test-Path -LiteralPath $statusPath)) {
   Write-Host "Conflitti      : $($s.conflictFiles)"
   Write-Host "Routing bloccati: $($s.routingBlockedFiles)"
   Write-Host "Policy bloccati: $($s.policyBlockedFiles)"
+  Write-Host "Cartelle accessibili: $($s.watchFoldersAvailable) / $($s.watchFoldersTotal)"
+  Write-Host "Provider timing: $($s.timingProvider)"
+  Write-Host "DLL AiM presente: $($s.aimDllPresent)"
   Write-Host "Ultimo file    : $($s.lastFile)"
 }
 

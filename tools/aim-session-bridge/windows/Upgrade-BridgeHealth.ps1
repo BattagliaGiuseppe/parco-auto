@@ -12,13 +12,13 @@ foreach ($required in @((Join-Path $app "src.mjs"), (Join-Path $app "windows\Sto
 foreach ($file in $files) {
   if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot $file) -PathType Leaf)) { throw "File aggiornamento mancante: $file" }
 }
-if (-not (Select-String -LiteralPath (Join-Path $sourceRoot "src.mjs") -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.2";' -Quiet)) { throw "Versione sorgente non corretta." }
+if (-not (Select-String -LiteralPath (Join-Path $sourceRoot "src.mjs") -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.3";' -Quiet)) { throw "Versione sorgente non corretta." }
 $installedSource = Join-Path $app "src.mjs"
-if (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.2";' -Quiet) {
-  Write-Host "Versione P2.9.5.3.2 gia' installata. Nessuna modifica."
+if (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.3";' -Quiet) {
+  Write-Host "Versione P2.9.5.3.3 gia' installata. Nessuna modifica."
   exit 0
 }
-if (-not ((Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.2.4";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.1";' -Quiet))) {
+if (-not ((Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.2.4";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.1";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.2";' -Quiet))) {
   throw "Versione installata non supportata da questo aggiornamento. Nessun downgrade o reinstallazione automatica."
 }
 & $node --check (Join-Path $sourceRoot "src.mjs")
@@ -52,6 +52,6 @@ try {
   }
   throw
 }
-Write-Host "Upgrade P2.9.5.3.2 completato. Config, chiave DPAPI e dati invariati."
+Write-Host "Upgrade P2.9.5.3.3 completato. Config, chiave DPAPI e dati invariati."
 Write-Host "Backup: $backup"
 Write-Host "Il Bridge resta fermo. Avviarlo dopo aver verificato il deploy web."

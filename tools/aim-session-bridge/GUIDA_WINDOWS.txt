@@ -1,4 +1,4 @@
-MOTORSPORT MANAGEMENT - AiM BRIDGE WINDOWS P2.9.5.3.2
+MOTORSPORT MANAGEMENT - AiM BRIDGE WINDOWS P2.9.5.3.3
 ===================================================
 Requisiti: Windows x64, connessione internet, account Windows dedicato
 o abituale di Race Studio. Non servono Node.js installato o GitHub.
@@ -16,13 +16,13 @@ NUOVO PC
    menu Start, poi verifica Online nella webapp.
 
 PC GIA' CONFIGURATO
-Aggiornamento supportato da P2.9.5.2.4 e P2.9.5.3.1.
+Aggiornamento supportato da P2.9.5.2.4, P2.9.5.3.1 e P2.9.5.3.2.
 1. Estrai TUTTO lo ZIP e avvia UPDATE_WINDOWS.bat.
 2. Il setup controlla la versione, arresta il Bridge, crea un backup
    dei file sostituiti e verifica la sintassi Node.
 3. Non cambia la configurazione, la chiave DPAPI, la baseline, i dati
    o il provider AiM. Non eseguire INSTALL_WINDOWS.bat su questo PC.
-4. Cerca AiM Bridge - Avvia nel menu Start. Verifica P2.9.5.3.2 e Online.
+4. Cerca AiM Bridge - Avvia nel menu Start. Verifica P2.9.5.3.3 e Online.
 5. Se fallisce, conserva il messaggio e il backup; non cancellare dati.
 
 L'aggiornamento e' volontario; nessun aggiornamento silenzioso.
@@ -30,3 +30,13 @@ Il pacchetto contiene solo il software, nessuna chiave o telemetria.
 Le DLL ufficiali AiM non sono ridistribuite nello ZIP.
 Il checksum SHA-256 dello ZIP e' disponibile nella webapp.
 Non e' un installer firmato Authenticode: scaricalo dalla piattaforma ufficiale.
+
+DIAGNOSTICA P2.9.5.3.3
+La webapp mostra il conteggio delle cartelle accessibili e la presenza
+del provider DLL AiM. La presenza dei file DLL non certifica che la
+DLL possa leggere correttamente una sessione: occorre un test XRK.
+Non vengono trasmessi i percorsi delle cartelle nel nuovo payload
+diagnostico. Il report esportato dalla webapp non contiene chiavi,
+percorsi, messaggi di errore completi o dati delle sessioni.
+La sospensione dalla piattaforma blocca le nuove richieste autenticate;
+non arresta Windows e non annulla un'importazione gia' in corso.

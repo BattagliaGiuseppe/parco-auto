@@ -81,8 +81,8 @@ export function buildAimBridgePackage(projectRoot = process.cwd()) {
   });
   const source = entries.find(e => e.name === "src.mjs").bytes.toString("utf8");
   const version = source.match(/^const BRIDGE_VERSION = "(p\d+(?:\.\d+)+)";$/m)?.[1];
-  if (version !== "p2.9.5.3.2") throw new Error("Review release metadata and updater before publishing another version");
-  const upgradeFrom = ["p2.9.5.2.4", "p2.9.5.3.1"];
+  if (version !== "p2.9.5.3.3") throw new Error("Review release metadata and updater before publishing another version");
+  const upgradeFrom = ["p2.9.5.2.4", "p2.9.5.3.1", "p2.9.5.3.2"];
   const files = Object.fromEntries(entries.map(e => [e.name, sha256(e.bytes)]));
   const inside = { version, upgrade_from: upgradeFrom, files };
   const manifestBytes = Buffer.from(JSON.stringify(inside, null, 2) + "\n", "utf8");

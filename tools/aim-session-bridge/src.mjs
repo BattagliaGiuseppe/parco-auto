@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, statSync, readdirSync, mkdirSync, renameSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, writeFileSync, statSync, readdirSync, mkdirSync, renameSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAimSession } from "./lib/aim-parser.mjs";
+import { officialAimDllAvailable } from "./lib/aim-official-dll-provider.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
-const BRIDGE_VERSION = "p2.9.5.3.2";
+const BRIDGE_VERSION = "p2.9.5.3.3";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const processStartedAt = new Date().toISOString();
 
@@ -115,8 +116,31 @@ function updateStatus(patch = {}) {
   catch (error) { console.error(`Status file non scrivibile: ${error instanceof Error ? error.message : error}`); }
 }
 
+function localDiagnostics() {
+  const folders = Array.isArray(config.watchFolders) ? config.watchFolders : [];
+  let available = 0;
+  for (const folder of folders) {
+    try {
+      if (typeof folder !== "string" || !folder.trim()) continue;
+      const path = resolve(folder);
+      if (!statSync(path).isDirectory()) continue;
+      accessSync(path, constants.R_OK);
+      available++;
+    } catch {}
+  }
+  let dllPresent = false;
+  try { dllPresent = officialAimDllAvailable(aimDllPath); } catch {}
+  return { watchFoldersTotal: folders.length, watchFoldersAvailable: available, aimDllPresent: dllPresent };
+}
+
 function heartbeatPayload() {
+  const diagnostics = localDiagnostics();
+  updateStatus(diagnostics);
   return {
+    watch_folders_total: diagnostics.watchFoldersTotal,
+    watch_folders_available: diagnostics.watchFoldersAvailable,
+    aim_dll_present: diagnostics.aimDllPresent,
+    timing_provider: timingProvider,
     bridge_version: BRIDGE_VERSION,
     machine_name: machineName,
     state: bridgeStatus.state,
@@ -537,7 +561,7 @@ async function scan() {
 
 console.log(`Motorsport Management AiM Session Bridge ${BRIDGE_VERSION}`);
 console.log(`API: ${apiBaseUrl}`);
-console.log(`Modalità: ${dryRun ? "DRY RUN" : once || explicitFile ? "ONE SHOT" : "WATCH"}`);
+console.log(`Modalita: ${dryRun ? "DRY RUN" : once || explicitFile ? "ONE SHOT" : "WATCH"}`);
 console.log(`Timing provider: ${timingProvider}`);
 console.log(`Production Import Policy: ${productionImportPolicy}`);
 console.log(`Routing: MULTI-CAR SERVER RESOLVER (machine=${machineName})`);
