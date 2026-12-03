@@ -14,6 +14,9 @@ if (Test-Path -LiteralPath $state) {
     if ($proc -and $proc.ProcessName -match '^node$') { throw 'Bridge attivo. Arrestarlo dal menu Start prima del collaudo.' }
   }
 }
+$installedSrc = Join-Path $app 'src.mjs'
+if (-not (Test-Path -LiteralPath $installedSrc -PathType Leaf)) { throw 'Sorgente Bridge installata non trovata.' }
+if (-not (Select-String -LiteralPath $installedSrc -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.3";' -Quiet)) { throw 'Questo kit di collaudo richiede la P2.9.5.3.3 installata.' }
 $modules = Join-Path $app 'node_modules'
 if (-not (Test-Path -LiteralPath (Join-Path $modules 'aim-xrk') -PathType Container)) { throw 'Dipendenza aim-xrk non installata.' }
 # Read only the installed DLL location, never the Bridge key.
@@ -45,8 +48,11 @@ try {
   $env:MM_BRIDGE_KEY = $null
   New-Item -ItemType Directory -Path $work -Force | Out-Null
   foreach ($d in @('lib','native','tests')) { New-Item -ItemType Directory -Path (Join-Path $work $d) -Force | Out-Null }
-  Copy-Item -Path (Join-Path $source 'lib\*.mjs') -Destination (Join-Path $work 'lib') -Force
-  Copy-Item -LiteralPath (Join-Path $source 'native\read-aim-official.ps1') -Destination (Join-Path $work 'native')
+  Copy-Item -Path (Join-Path $app 'lib\*.mjs') -Destination (Join-Path $work 'lib') -Force
+  foreach ($name in @('aim-parse-worker.mjs','aim-official-dll-provider.mjs')) {
+    Copy-Item -LiteralPath (Join-Path $source ('lib\' + $name)) -Destination (Join-Path $work 'lib') -Force
+  }
+  Copy-Item -LiteralPath (Join-Path $app 'native\read-aim-official.ps1') -Destination (Join-Path $work 'native')
   Copy-Item -LiteralPath (Join-Path $source 'tests\offline-pair.mjs') -Destination (Join-Path $work 'tests')
   Copy-Item -LiteralPath $modules -Destination (Join-Path $work 'node_modules') -Recurse
   Write-Host 'Collaudo offline: nessun invio al server, nessun aggiornamento installato.'
