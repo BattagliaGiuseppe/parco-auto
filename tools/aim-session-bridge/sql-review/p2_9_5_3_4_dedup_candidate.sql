@@ -239,6 +239,27 @@ begin
     raise exception 'Routing conflict: possibile sessione AiM equivalente già importata; revisione necessaria';
   end if;
 
+  -- Conservative manual-turn guard. Manual recorded_at can be data-entry time,
+  -- not on-track start; consider the event day as well as recorded date.
+  -- No automatic matching, reversal or manual-row mutation.
+  if exists (
+    select 1
+      from public.event_car_turns t
+      join public.event_cars ec on ec.id=t.event_car_id and ec.team_id=t.team_id
+      join public.events e on e.id=ec.event_id and e.team_id=ec.team_id
+     where t.team_id=v_team_id and ec.car_id=v_car_id
+       and t.connected_session_id is null
+       and coalesce(t.hours_source,'turn')<>'connected'
+       and coalesce(t.minutes,0)>0
+       and (
+         (v_started_at at time zone 'Europe/Rome')::date between e.date and coalesce(e.end_date,e.date)
+         or (t.recorded_at at time zone 'Europe/Rome')::date between
+            (v_started_at at time zone 'Europe/Rome')::date and (v_ended_at at time zone 'Europe/Rome')::date
+       )
+  ) then
+    raise exception 'Manual turn review: possibile turno manuale già contabilizzato; verifica necessaria';
+  end if;
+
   v_payload:=p_payload||jsonb_build_object('source','external_logger','ingest_contract_version','p2.9.5.2.4');
   if nullif(v_payload->>'best_lap_seconds','') is null and v_best_lap is not null then
     v_payload:=v_payload||jsonb_build_object('best_lap_seconds',v_best_lap);
