@@ -1,0 +1,37 @@
+"use client";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {supabase} from "@/lib/supabaseClient";
+
+type Attempt={id:string;bridge_id:string;source_sha256:string;external_batch_id:string;session_started_at:string;outcome:string;reason_code:string;session_id:string|null;recorded_at:string};
+const labels:Record<string,string>={imported:"Importato",duplicate:"Duplicato",review:"Da verificare",blocked:"Bloccato"};
+const reasons:Record<string,string>={imported:"Sessione registrata",duplicate:"Sessione già presente",historical_hours_review:"Verificare storico montaggi e revisioni",duplicate_conflict:"Verificare sessione equivalente o destinazione",routing_review:"Verificare associazione logger e vettura",canonical_invalid:"Identità file non valida",payload_invalid:"Dati o politica di importazione non validi"};
+function fmt(value:string){return Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat("it-IT",{dateStyle:"short",timeStyle:"short"}).format(new Date(value)):"—";}
+export default function ImportAttempts({teamId}:{teamId:string}){
+ const [snapshot,setSnapshot]=useState<{teamId:string;rows:Attempt[]}|null>(null);
+ const [loading,setLoading]=useState(true);
+ const [error,setError]=useState(false);
+ const [filter,setFilter]=useState("all");
+ const [search,setSearch]=useState("");
+ const generation=useRef(0);
+ const load=useCallback(async()=>{
+  const request=++generation.current;setLoading(true);setError(false);
+  try{
+   const r=await supabase.from("connected_bridge_import_attempts").select("id,bridge_id,source_sha256,external_batch_id,session_started_at,outcome,reason_code,session_id,recorded_at").eq("team_id",teamId).order("recorded_at",{ascending:false}).limit(100);
+   if(r.error)throw r.error;
+   if(generation.current===request)setSnapshot({teamId,rows:(r.data||[]) as Attempt[]});
+  }catch{if(generation.current===request)setError(true);}
+  finally{if(generation.current===request)setLoading(false);}
+ },[teamId]);
+ useEffect(()=>{void load();return()=>{generation.current++;};},[load]);
+ const ready=snapshot?.teamId===teamId;
+ const rows=ready?snapshot.rows:[];
+ const visible=rows.filter(r=>(filter==="all"||r.outcome===filter)&&[r.external_batch_id,r.source_sha256,r.reason_code,r.bridge_id,r.session_id||""].some(s=>s.toLowerCase().includes(search.trim().toLowerCase())));
+ return <section className="mt-4 rounded-xl border border-neutral-200 p-4 dark:border-neutral-700">
+  <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-black">Storico tentativi AiM</h3><p className="text-xs text-neutral-500">Ultimi 100 esiti registrati dal server. I duplicati non aggiungono ore.</p></div><button disabled={loading} onClick={()=>void load()} className="rounded-lg border border-neutral-300 px-3 py-2 text-xs font-bold disabled:opacity-50 dark:border-neutral-700">Aggiorna</button></div>
+  {error&&<p role="alert" className="mt-3 text-xs text-amber-700 dark:text-amber-300">Storico non disponibile o non aggiornato. Verificare attivazione del registro e permessi. I dati eventualmente presenti sono dell'ultimo caricamento riuscito.</p>}
+  <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(labels).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(filter===key?"all":key)} className="rounded-lg border border-neutral-200 p-2 text-left text-xs dark:border-neutral-700"><span className="block text-neutral-500">{label}</span><b className="text-lg">{ready?rows.filter(r=>r.outcome===key).length:"—"}</b></button>)}</div>
+  <div className="mb-3 flex flex-wrap gap-2"><label className="flex-1 text-xs">Cerca identificativo o motivo<input value={search} onChange={e=>setSearch(e.target.value)} className="mt-1 block w-full rounded border border-neutral-300 bg-transparent p-2 dark:border-neutral-700"/></label><label className="text-xs">Esito<select value={filter} onChange={e=>setFilter(e.target.value)} className="mt-1 block rounded border border-neutral-300 bg-transparent p-2 dark:border-neutral-700"><option value="all">Tutti</option>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label></div>
+  {loading&&!ready?<p className="text-xs text-neutral-500">Caricamento…</p>:!ready?<p className="text-xs text-neutral-500">Nessun dato verificato.</p>:visible.length===0?<p className="text-xs text-neutral-500">Nessun tentativo corrispondente.</p>:<div className="overflow-x-auto"><table className="min-w-full text-left text-xs"><thead className="text-neutral-500"><tr><th className="p-2">Tentativo</th><th className="p-2">Sessione</th><th className="p-2">Esito / indicazione</th></tr></thead><tbody>{visible.map(r=><tr key={r.id} className="border-t border-neutral-200 dark:border-neutral-800"><td className="p-2">{fmt(r.recorded_at)}<details><summary>Identificativi</summary><div className="max-w-[250px] break-all">Bridge: {r.bridge_id}<br/>File: {r.source_sha256}<br/>Batch: {r.external_batch_id}</div></details></td><td className="p-2">{fmt(r.session_started_at)}{r.session_id&&<div className="max-w-[200px] break-all text-neutral-500">{r.session_id}</div>}</td><td className="p-2"><b>{labels[r.outcome]||"Esito sconosciuto"}</b><div>{reasons[r.reason_code]||r.reason_code}</div></td></tr>)}</tbody></table></div>}
+  <p className="mt-3 text-xs text-neutral-500">Registro cronologico, non coda di anomalie ancora aperte. Non include rifiuti prima dell'autenticazione, errori di rete o controlli locali del Bridge. Nessuna modifica alle sessioni da questa schermata.</p>
+ </section>;
+}
