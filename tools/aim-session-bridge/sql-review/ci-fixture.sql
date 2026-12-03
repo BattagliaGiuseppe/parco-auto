@@ -12,6 +12,9 @@ create table public.connected_devices (
 );
 create table public.cars (id uuid primary key, team_id uuid not null);
 create table public.circuits (id uuid primary key, team_id uuid not null);
+create table public.events(id uuid primary key,team_id uuid not null,date date,end_date date);
+create table public.event_cars(id uuid primary key,team_id uuid not null,event_id uuid not null,car_id uuid not null);
+create table public.event_car_turns(id uuid primary key,team_id uuid not null,event_car_id uuid not null,connected_session_id uuid,hours_source text,minutes integer,recorded_at timestamptz);
 create table public.connected_ingest_batches (
  id uuid primary key default gen_random_uuid(), team_id uuid not null,
  device_id uuid not null references public.connected_devices(id), external_batch_id text not null,
