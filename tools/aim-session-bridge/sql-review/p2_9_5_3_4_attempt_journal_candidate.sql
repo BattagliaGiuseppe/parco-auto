@@ -66,7 +66,8 @@ begin
    get stacked diagnostics v_message=message_text;
    v_session:=null;v_batch:=null;
    -- Only known business rejections are journaled; unexpected errors propagate.
-   if v_message like 'Historical hours review:%' then v_outcome:='review';v_reason:='historical_hours_review';
+   if v_message like 'Manual turn review:%' then v_outcome:='review';v_reason:='manual_turn_review';
+   elsif v_message like 'Historical hours review:%' then v_outcome:='review';v_reason:='historical_hours_review';
    elsif v_message like 'Routing conflict:%' then v_outcome:='review';v_reason:='duplicate_conflict';
    elsif v_message like 'Routing bridge non risolto:%' then v_outcome:='review';v_reason:='routing_review';
    elsif v_message='Identità canonica AiM non valida' then v_outcome:='blocked';v_reason:='canonical_invalid';
