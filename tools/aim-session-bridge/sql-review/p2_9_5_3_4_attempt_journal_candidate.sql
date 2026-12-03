@@ -42,9 +42,9 @@ begin
  if coalesce(char_length(p_bridge_key),0)<20 then raise exception 'Bridge Key non valida';end if;
  select * into k from public.connected_bridge_keys
  where key_hash=encode(extensions.digest(p_bridge_key,'sha256'),'hex') and revoked_at is null and (expires_at is null or expires_at>now())
- order by created_at desc limit 1 for share;
+ order by created_at desc limit 1 for update;
  if not found then raise exception 'Credenziale bridge non valida o revocata';end if;
- select * into b from public.connected_bridges where id=k.bridge_id and team_id=k.team_id for share;
+ select * into b from public.connected_bridges where id=k.bridge_id and team_id=k.team_id for update;
  if not found or b.status<>'active' then raise exception 'Bridge non attivo';end if;
  if jsonb_typeof(p_identity) is distinct from 'object' then raise exception 'Identità routing non valida';end if;
  v_hash:=lower(coalesce(p_identity->>'file_sha256',''));
