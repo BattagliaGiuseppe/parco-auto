@@ -4,7 +4,7 @@ import {supabase} from "@/lib/supabaseClient";
 
 type Attempt={id:string;bridge_id:string;source_sha256:string;external_batch_id:string;session_started_at:string;outcome:string;reason_code:string;session_id:string|null;recorded_at:string};
 const labels:Record<string,string>={imported:"Importato",duplicate:"Duplicato",review:"Da verificare",blocked:"Bloccato"};
-const reasons:Record<string,string>={imported:"Sessione registrata",duplicate:"Sessione già presente",historical_hours_review:"Verificare storico montaggi e revisioni",duplicate_conflict:"Verificare sessione equivalente o destinazione",routing_review:"Verificare associazione logger e vettura",canonical_invalid:"Identità file non valida",payload_invalid:"Dati o politica di importazione non validi"};
+const reasons:Record<string,string>={imported:"Sessione registrata",duplicate:"Sessione già presente",manual_turn_review:"Possibile turno manuale già contabilizzato: confrontare le attività prima di importare",historical_hours_review:"Verificare storico montaggi e revisioni",duplicate_conflict:"Verificare sessione equivalente o destinazione",routing_review:"Verificare associazione logger e vettura",canonical_invalid:"Identità file non valida",payload_invalid:"Dati o politica di importazione non validi"};
 function fmt(value:string){return Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat("it-IT",{dateStyle:"short",timeStyle:"short"}).format(new Date(value)):"—";}
 export default function ImportAttempts({teamId}:{teamId:string}){
  const [snapshot,setSnapshot]=useState<{teamId:string;rows:Attempt[]}|null>(null);
