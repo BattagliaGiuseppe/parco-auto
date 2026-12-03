@@ -175,6 +175,9 @@ export async function POST(request: NextRequest) {
     } else if (/bridge key|credenziale bridge|bridge non/i.test(message)) {
       status = 401;
       reasonCode = "bridge_authorization_required";
+    } else if (message.startsWith("Manual turn review:")) {
+      status = 409;
+      reasonCode = "manual_turn_review";
     } else if (message.startsWith("Historical hours review:")) {
       status = 409;
       reasonCode = "historical_hours_review";
@@ -194,7 +197,7 @@ export async function POST(request: NextRequest) {
   if (data && typeof data === "object" && "import_rejected" in data && data.import_rejected === true) {
     const rejected = data as { reason_code?: unknown; error?: unknown };
     const reason = String(rejected.reason_code || "");
-    const review = ["historical_hours_review", "duplicate_conflict", "routing_review"].includes(reason);
+    const review = ["historical_hours_review", "duplicate_conflict", "routing_review", "manual_turn_review"].includes(reason);
     const blocked = ["canonical_invalid", "payload_invalid"].includes(reason);
     return NextResponse.json({ error: String(rejected.error || "Importazione rifiutata"), reason_code: reason, contract: "connected_bridge_official_ingest" }, { status: review ? 409 : blocked ? 400 : 503, headers: { "Cache-Control": "no-store" } });
   }
