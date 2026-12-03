@@ -1,6 +1,4 @@
--- P2.9.5.3.4 REVIEW CANDIDATE. NOT APPLIED / NOT A DEPLOYABLE MIGRATION YET.
--- Preserve the existing authorized resolver and strict production policy.
--- Create a real migration only after validating the live schema and staging concurrency/legacy tests.
+-- P2.9.5.3.4 review candidate; do not apply before integration validation.
 create or replace function public.ingest_connected_session_from_bridge(
   p_bridge_key text,
   p_identity jsonb,
@@ -42,6 +40,7 @@ declare
   v_canonical_hash text;
   v_source_hash text;
   v_logger_serial text;
+  v_matches integer;
 begin
   if coalesce(char_length(p_bridge_key),0)<20 then raise exception 'Bridge Key non valida'; end if;
   if coalesce(trim(p_external_batch_id),'')='' or char_length(p_external_batch_id)>200 then raise exception 'external_batch_id non valido'; end if;
@@ -169,221 +168,53 @@ begin
     exception when invalid_text_representation then raise exception 'max_rpm non valido'; end;
   end if;
 
-  -- Verify canonical metadata without relaxing legacy compatibility.
+  -- All bridge imports (including legacy clients) serialize within the authenticated team.
+  -- Keep the lock until the transaction, including hours application, commits.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mm-aim-ingest:'||v_team_id::text,0));
+
   v_canonical_hash:=nullif(p_payload#>>'{metadata,canonical_xrk_sha256}','');
   v_source_hash:=nullif(p_payload#>>'{metadata,source_file_sha256}','');
   if v_canonical_hash is not null then
-    if v_canonical_hash !~ '^[0-9a-f]{64}
-  if nullif(v_payload->>'best_lap_seconds','') is null and v_best_lap is not null then
-    v_payload:=v_payload||jsonb_build_object('best_lap_seconds',v_best_lap);
-  end if;
-  if nullif(v_payload->>'max_speed','') is null and v_max_lap_speed is not null then
-    v_payload:=v_payload||jsonb_build_object('max_speed',v_max_lap_speed);
-  end if;
-
-  v_payload:=jsonb_set(v_payload,'{metadata}',coalesce(v_payload->'metadata','{}'::jsonb)||jsonb_build_object(
-    'official_ingest',true,
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'routing_reason',v_reason,
-    'routing_basis',coalesce(v_route->'resolution_basis','[]'::jsonb),
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-  v_payload:=jsonb_set(v_payload,'{batch_metadata}',coalesce(v_payload->'batch_metadata','{}'::jsonb)||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-
-  v_result:=public.ingest_connected_session_routed_internal(v_device_id,v_car_id,p_external_batch_id,v_payload);
-  return v_result||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'routing_status','resolved',
-    'routing_reason',v_reason,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id,
-    'bridge_ingest_contract_version','p2.9.5.2.4'
-  );
-end;
-$function$;
-
-revoke all on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) from public;
-grant execute on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) to anon, authenticated, service_role, postgres;
-
-       or coalesce(v_source_hash,'') !~ '^[0-9a-f]{64}
-  if nullif(v_payload->>'best_lap_seconds','') is null and v_best_lap is not null then
-    v_payload:=v_payload||jsonb_build_object('best_lap_seconds',v_best_lap);
-  end if;
-  if nullif(v_payload->>'max_speed','') is null and v_max_lap_speed is not null then
-    v_payload:=v_payload||jsonb_build_object('max_speed',v_max_lap_speed);
-  end if;
-
-  v_payload:=jsonb_set(v_payload,'{metadata}',coalesce(v_payload->'metadata','{}'::jsonb)||jsonb_build_object(
-    'official_ingest',true,
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'routing_reason',v_reason,
-    'routing_basis',coalesce(v_route->'resolution_basis','[]'::jsonb),
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-  v_payload:=jsonb_set(v_payload,'{batch_metadata}',coalesce(v_payload->'batch_metadata','{}'::jsonb)||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-
-  v_result:=public.ingest_connected_session_routed_internal(v_device_id,v_car_id,p_external_batch_id,v_payload);
-  return v_result||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'routing_status','resolved',
-    'routing_reason',v_reason,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id,
-    'bridge_ingest_contract_version','p2.9.5.2.4'
-  );
-end;
-$function$;
-
-revoke all on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) from public;
-grant execute on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) to anon, authenticated, service_role, postgres;
-
+    if v_canonical_hash !~ '^[0-9a-f]{64}$'
+       or coalesce(v_source_hash,'') !~ '^[0-9a-f]{64}$'
        or v_source_hash is distinct from p_identity->>'file_sha256'
        or p_external_batch_id is distinct from ('aim-xrk:'||v_canonical_hash) then
       raise exception 'Identità canonica AiM non valida';
     end if;
   end if;
 
-  -- Serialize all bridge official ingests in this team, including older clients.
-  -- No locks or lookups are shared across team IDs except harmless hash collisions.
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('mm-aim-ingest:'||v_team_id::text,0));
-
-  select b.* into v_existing_batch
+  -- Never accept multiple matching historical batches as a successful duplicate.
+  select count(*) into v_matches
     from public.connected_ingest_batches b
     left join public.connected_sessions cs on cs.ingest_batch_id=b.id and cs.team_id=b.team_id
    where b.team_id=v_team_id
      and (
        b.external_batch_id=p_external_batch_id
-       or (v_source_hash ~ '^[0-9a-f]{64}
-  if nullif(v_payload->>'best_lap_seconds','') is null and v_best_lap is not null then
-    v_payload:=v_payload||jsonb_build_object('best_lap_seconds',v_best_lap);
-  end if;
-  if nullif(v_payload->>'max_speed','') is null and v_max_lap_speed is not null then
-    v_payload:=v_payload||jsonb_build_object('max_speed',v_max_lap_speed);
-  end if;
-
-  v_payload:=jsonb_set(v_payload,'{metadata}',coalesce(v_payload->'metadata','{}'::jsonb)||jsonb_build_object(
-    'official_ingest',true,
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'routing_reason',v_reason,
-    'routing_basis',coalesce(v_route->'resolution_basis','[]'::jsonb),
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-  v_payload:=jsonb_set(v_payload,'{batch_metadata}',coalesce(v_payload->'batch_metadata','{}'::jsonb)||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-
-  v_result:=public.ingest_connected_session_routed_internal(v_device_id,v_car_id,p_external_batch_id,v_payload);
-  return v_result||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'routing_status','resolved',
-    'routing_reason',v_reason,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id,
-    'bridge_ingest_contract_version','p2.9.5.2.4'
-  );
-end;
-$function$;
-
-revoke all on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) from public;
-grant execute on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) to anon, authenticated, service_role, postgres;
- and b.external_batch_id='aim-xrk:'||v_source_hash)
+       or (v_source_hash ~ '^[0-9a-f]{64}$' and b.external_batch_id='aim-xrk:'||v_source_hash)
        or (v_canonical_hash is not null and cs.metadata->>'canonical_xrk_sha256'=v_canonical_hash)
-       or (v_source_hash ~ '^[0-9a-f]{64}
-  if nullif(v_payload->>'best_lap_seconds','') is null and v_best_lap is not null then
-    v_payload:=v_payload||jsonb_build_object('best_lap_seconds',v_best_lap);
+       or (v_source_hash ~ '^[0-9a-f]{64}$' and cs.metadata->>'source_file_sha256'=v_source_hash)
+     );
+  if v_matches>1 then
+    raise exception 'Routing conflict: multipli batch AiM esistenti; revisione necessaria';
   end if;
-  if nullif(v_payload->>'max_speed','') is null and v_max_lap_speed is not null then
-    v_payload:=v_payload||jsonb_build_object('max_speed',v_max_lap_speed);
-  end if;
-
-  v_payload:=jsonb_set(v_payload,'{metadata}',coalesce(v_payload->'metadata','{}'::jsonb)||jsonb_build_object(
-    'official_ingest',true,
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'routing_reason',v_reason,
-    'routing_basis',coalesce(v_route->'resolution_basis','[]'::jsonb),
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-  v_payload:=jsonb_set(v_payload,'{batch_metadata}',coalesce(v_payload->'batch_metadata','{}'::jsonb)||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'ingest_contract_version','p2.9.5.2.4',
-    'bridge_ingest',true,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id
-  ),true);
-
-  v_result:=public.ingest_connected_session_routed_internal(v_device_id,v_car_id,p_external_batch_id,v_payload);
-  return v_result||jsonb_build_object(
-    'channel','official_session',
-    'session_authority','external_logger',
-    'routing_status','resolved',
-    'routing_reason',v_reason,
-    'bridge_id',v_route->>'bridge_id',
-    'resolved_device_id',v_device_id,
-    'resolved_car_id',v_car_id,
-    'bridge_ingest_contract_version','p2.9.5.2.4'
-  );
-end;
-$function$;
-
-revoke all on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) from public;
-grant execute on function public.ingest_connected_session_from_bridge(text,jsonb,text,jsonb) to anon, authenticated, service_role, postgres;
- and cs.metadata->>'source_file_sha256'=v_source_hash)
-     )
-   order by b.received_at asc,b.id
-   limit 1;
-  if found then
+  if v_matches=1 then
+    select b.* into v_existing_batch
+      from public.connected_ingest_batches b
+      left join public.connected_sessions cs on cs.ingest_batch_id=b.id and cs.team_id=b.team_id
+     where b.team_id=v_team_id
+       and (
+         b.external_batch_id=p_external_batch_id
+         or (v_source_hash ~ '^[0-9a-f]{64}$' and b.external_batch_id='aim-xrk:'||v_source_hash)
+         or (v_canonical_hash is not null and cs.metadata->>'canonical_xrk_sha256'=v_canonical_hash)
+         or (v_source_hash ~ '^[0-9a-f]{64}$' and cs.metadata->>'source_file_sha256'=v_source_hash)
+       );
     select * into v_existing_session from public.connected_sessions
-      where ingest_batch_id=v_existing_batch.id and team_id=v_team_id;
-    if not found or v_existing_session.device_id is distinct from v_device_id
+     where ingest_batch_id=v_existing_batch.id and team_id=v_team_id;
+    if not found or v_existing_batch.status is distinct from 'processed'
+       or v_existing_session.device_id is distinct from v_device_id
        or v_existing_session.car_id is distinct from v_car_id
        or v_existing_session.started_at is distinct from v_started_at then
-      raise exception 'Routing conflict: batch AiM esistente con destinazione o inizio differente';
+      raise exception 'Routing conflict: batch AiM esistente con stato, destinazione o inizio differente';
     end if;
     return jsonb_build_object(
       'duplicate',true,'batch_id',v_existing_batch.id,'session_id',v_existing_session.id,
@@ -395,8 +226,7 @@ grant execute on function public.ingest_connected_session_from_bridge(text,jsonb
     );
   end if;
 
-  -- Legacy XRZ might have been imported under a raw compressed-file hash.
-  -- A plausible collision is blocked for manual review, never merged from metadata alone.
+  -- Legacy raw-hash XRZ and uncertain matches require review, never automatic merging.
   v_logger_serial:=nullif(trim(p_identity->>'external_device_id'),'');
   if exists (
     select 1 from public.connected_sessions cs
