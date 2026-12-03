@@ -1,0 +1,78 @@
+-- REVIEW ONLY. New manual turns only; changes/deletion of counted turns fail closed
+-- until exact ledger-based reversal is implemented. No legacy reconstruction.
+create or replace function public.trg_sync_turn_hours_to_assets()
+returns trigger language plpgsql security definer set search_path=pg_catalog,public
+as $$
+declare
+ v_car uuid; v_team uuid; v_time timestamptz; v_h numeric; v_op uuid:=gen_random_uuid();
+ v_actor uuid:=auth.uid(); v_mounts uuid[]; v_components uuid[];
+ v_old_count boolean:=false; v_new_count boolean:=false;
+ v_before record; v_after record;
+begin
+ if tg_op in ('UPDATE','DELETE') then
+  v_old_count:=coalesce(old.hours_source,'turn')<>'connected' and coalesce(old.minutes,0)>0;
+ end if;
+ if tg_op in ('INSERT','UPDATE') then
+  if coalesce(new.minutes,0)<0 then raise exception 'Durata turno negativa';end if;
+  v_new_count:=coalesce(new.hours_source,'turn')<>'connected' and coalesce(new.minutes,0)>0;
+ end if;
+ if tg_op='DELETE' then
+  if v_old_count then raise exception 'Manual ledger review: cancellazione contabilizzata non autorizzata';end if;
+  return old;
+ end if;
+ if tg_op='UPDATE' then
+  if v_old_count and new.team_id=old.team_id and new.id=old.id
+   and new.event_car_id=old.event_car_id and new.minutes=old.minutes
+   and new.recorded_at is not distinct from old.recorded_at
+   and new.hours_source is not distinct from old.hours_source
+   and new.connected_session_id is not distinct from old.connected_session_id then return new;end if;
+  if v_old_count or v_new_count then raise exception 'Manual ledger review: modifica contabilizzata non autorizzata';end if;
+  return new;
+ end if;
+ if not v_new_count then return new;end if;
+ if v_actor is null or new.connected_session_id is not null or new.recorded_at is null then
+  raise exception 'Manual ledger review: identità o orario non verificato';
+ end if;
+ v_team:=new.team_id;v_time:=new.recorded_at;v_h:=new.minutes/60.0;
+ select ec.car_id into v_car from public.event_cars ec where ec.id=new.event_car_id and ec.team_id=v_team;
+ if v_car is null then raise exception 'Manual ledger review: vettura non valida';end if;
+ -- Same lock as Bridge dedup. Reverse order guard for already imported sessions.
+ perform pg_advisory_xact_lock(hashtextextended('mm-aim-ingest:'||v_team::text,0));
+ select * into v_before from public.cars where id=v_car and team_id=v_team for update;
+ if not found then raise exception 'Manual ledger review: vettura non valida';end if;
+ if exists(select 1 from public.connected_sessions s join public.event_cars ec on ec.id=new.event_car_id and ec.team_id=v_team
+  join public.events e on e.id=ec.event_id and e.team_id=v_team
+  where s.team_id=v_team and s.car_id=v_car and
+   ((s.started_at at time zone 'Europe/Rome')::date between e.date and coalesce(e.end_date,e.date)
+   or (s.started_at at time zone 'Europe/Rome')::date=(v_time at time zone 'Europe/Rome')::date)) then
+  raise exception 'Manual ledger review: sessione automatica compatibile già presente';
+ end if;
+ select coalesce(array_agg(cc.id order by cc.id),array[]::uuid[]),coalesce(array_agg(distinct cc.component_id order by cc.component_id),array[]::uuid[])
+ into v_mounts,v_components from public.car_components cc where cc.team_id=v_team and cc.car_id=v_car
+  and coalesce(cc.mounted_at,cc.installed_at)<=v_time and (cc.removed_at is null or cc.removed_at>v_time);
+ if cardinality(v_mounts)<>cardinality(v_components) or exists(select 1 from unnest(v_components) x(id) left join public.components c on c.id=x.id and c.team_id=v_team where c.id is null)
+ or exists(select 1 from public.components c where c.team_id=v_team and c.car_id=v_car and coalesce(c.is_active,true)
+ and not exists(select 1 from public.car_components cc where cc.team_id=v_team and cc.component_id=c.id))
+ then raise exception 'Manual ledger review: storico componenti incompleto';end if;
+ update public.cars set hours=coalesce(hours,0)+v_h,total_hours=coalesce(total_hours,0)+v_h where id=v_car and team_id=v_team returning * into v_after;
+ insert into public.manual_turn_hour_movements(team_id,turn_id,car_id,actor_user_id,operation_id,target_kind,target_id,counter_name,before_value,after_value)
+ values(v_team,new.id,v_car,v_actor,v_op,'car',v_car,'hours',v_before.hours,v_after.hours),
+ (v_team,new.id,v_car,v_actor,v_op,'car',v_car,'total_hours',v_before.total_hours,v_after.total_hours);
+ for v_before in select * from public.car_components where id=any(v_mounts) and team_id=v_team and car_id=v_car order by id for update loop
+  update public.car_components set hours_used=coalesce(hours_used,0)+v_h where id=v_before.id and team_id=v_team returning * into v_after;
+  insert into public.manual_turn_hour_movements(team_id,turn_id,car_id,actor_user_id,operation_id,target_kind,target_id,counter_name,before_value,after_value)
+  values(v_team,new.id,v_car,v_actor,v_op,'mount',v_before.id,'hours_used',v_before.hours_used,v_after.hours_used);
+ end loop;
+ for v_before in select * from public.components where id=any(v_components) and team_id=v_team order by id for update loop
+  if v_before.last_maintenance_date>=(v_time at time zone 'Europe/Rome')::date then raise exception 'Manual ledger review: revisione successiva';end if;
+  update public.components set hours=coalesce(hours,0)+v_h,life_hours=coalesce(life_hours,0)+v_h,work_hours=coalesce(work_hours,0)+v_h
+   where id=v_before.id and team_id=v_team returning * into v_after;
+  insert into public.manual_turn_hour_movements(team_id,turn_id,car_id,actor_user_id,operation_id,target_kind,target_id,counter_name,before_value,after_value)
+  values(v_team,new.id,v_car,v_actor,v_op,'component',v_before.id,'hours',v_before.hours,v_after.hours),
+  (v_team,new.id,v_car,v_actor,v_op,'component',v_before.id,'life_hours',v_before.life_hours,v_after.life_hours),
+  (v_team,new.id,v_car,v_actor,v_op,'component',v_before.id,'work_hours',v_before.work_hours,v_after.work_hours);
+ end loop;
+ return new;
+end;
+$$;
+revoke all on function public.trg_sync_turn_hours_to_assets() from public,anon,authenticated;
