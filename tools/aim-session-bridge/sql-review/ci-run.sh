@@ -38,3 +38,4 @@ echo "PASS concurrent XRZ/XRK, team isolation, legacy guard, authorization, poli
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-historical-hours.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-attempt-journal.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-turn-review.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$root/ci-hours-preview.sql"
