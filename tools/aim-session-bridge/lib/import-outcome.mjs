@@ -1,5 +1,5 @@
 // Shared Bridge outcome contract. HTTP success alone never means imported.
-const reviewCodes = new Set(["historical_hours_review","duplicate_conflict","routing_review"]);
+const reviewCodes = new Set(["historical_hours_review","duplicate_conflict","routing_review","manual_turn_review"]);
 const permanentCodes = new Set(["canonical_invalid","payload_invalid"]);
 export function classifyImportOutcome(httpStatus, data) {
   const code = typeof data?.reason_code === "string" ? data.reason_code : "";
