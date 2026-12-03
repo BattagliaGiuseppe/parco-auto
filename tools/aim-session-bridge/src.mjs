@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, writeFileSync, statSyn
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAimIsolated } from "./lib/aim-parse-worker.mjs";
+import { classifyImportOutcome } from "./lib/import-outcome.mjs";
 import { officialAimDllAvailable } from "./lib/aim-official-dll-provider.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
@@ -493,9 +494,23 @@ async function upload(filePath, state) {
     { external_batch_id: externalBatchId, identity, payload: parsed.payload },
   );
   const result = ingested.data;
-  if (!ingested.response.ok) {
-    const authHint = [401, 403].includes(ingested.response.status) ? " Verifica la Bridge Key/configurazione del bridge." : "";
-    throw new Error(`Bridge Official Ingest ${ingested.response.status}: ${JSON.stringify(result)}.${authHint}`);
+  const outcome = classifyImportOutcome(ingested.response.status, result);
+  if (outcome.kind === "review") {
+    const pending = markRoutingDecision(filePath, state, {
+      signature, hash, identity,
+      route: { ...route, status: "conflict", safe_to_ingest: false,
+        reason_code: outcome.reason, message: String(result?.error || outcome.reason).slice(0, 500) },
+    });
+    state.files[filePath].canonicalXrkSha256 = canonicalXrkSha256;
+    state.files[filePath].nextRoutingRetryAt = new Date(Date.now() + Math.max(routingRetryMs, 300000)).toISOString();
+    return pending;
+  }
+  if (outcome.kind === "blocked") {
+    return markStaticBlocked(filePath, state, { signature, hash, status: "policy_blocked",
+      reason: outcome.reason, detail: String(result?.error || outcome.reason).slice(0, 500), productionPolicy });
+  }
+  if (outcome.kind !== "uploaded") {
+    throw new Error(`Bridge Official Ingest ${ingested.response.status}: ${outcome.reason}`);
   }
 
   state.files[filePath] = {
