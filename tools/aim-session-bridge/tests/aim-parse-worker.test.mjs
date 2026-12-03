@@ -12,9 +12,12 @@ try {
   await mkdir(watch);
   await copyFile(join(here, "../lib/aim-parse-worker.mjs"), join(sandbox, "aim-parse-worker.mjs"));
   await writeFile(join(sandbox, "aim-parser.mjs"), [
-    'import { writeFileSync } from "node:fs";',
+    'import { writeFileSync, realpathSync } from "node:fs";',
+    'import { dirname } from "node:path";',
+    'const requireExpectedCwd=p=>realpathSync(dirname(p));',
     'export function parseAimSession(buffer, options) {',
     '  const end=Date.now()+250; while(Date.now()<end){}',
+    '  if(realpathSync(process.cwd())!==requireExpectedCwd(options.filePath)) throw new Error("worker cwd not isolated");',
     '  if(options.fileName==="bad.xrz") throw new Error("test parser error");',
     '  if(options.fileName.endsWith(".xrz") && options.fileName!=="missing.xrz")',
     '    writeFileSync(options.filePath.slice(0,-4)+".xrk","canonical content");',
