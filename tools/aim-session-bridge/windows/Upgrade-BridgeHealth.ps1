@@ -5,7 +5,7 @@ $root = Join-Path $env:LOCALAPPDATA "MotorsportManagement\AiMBridge"
 $app = Join-Path $root "app"
 $data = Join-Path $root "data"
 $node = Join-Path $root "runtime\node.exe"
-$files = @("src.mjs", "config.example.json", "windows\Status-AiM-Bridge.ps1", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs")
+$files = @("src.mjs", "config.example.json", "windows\Status-AiM-Bridge.ps1", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")
 foreach ($required in @((Join-Path $app "src.mjs"), (Join-Path $app "windows\Stop-AiM-Bridge.ps1"), (Join-Path $data "config.json"), (Join-Path $data "bridge-key.dpapi"), $node)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Installazione Multi-Car non trovata o incompleta: $required" }
 }
@@ -21,7 +21,7 @@ if (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSI
 if (-not ((Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.2.4";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.1";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.2";' -Quiet) -or (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.3";' -Quiet))) {
   throw "Versione installata non supportata da questo aggiornamento. Nessun downgrade o reinstallazione automatica."
 }
-foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs")) {
+foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")) {
   & $node --check (Join-Path $sourceRoot $script)
   if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi Node fallito: $script" }
 }
@@ -45,7 +45,7 @@ foreach ($file in $files) {
 }
 try {
   foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $sourceRoot $file) -Destination (Join-Path $app $file) -Force }
-  foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs")) {
+  foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")) {
     & $node --check (Join-Path $app $script)
     if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi installata fallito: $script" }
   }
