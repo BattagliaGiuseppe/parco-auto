@@ -20,6 +20,15 @@ jobs:
       - run: node --check tools/aim-session-bridge/src.mjs
       - run: node --check tools/aim-session-bridge/lib/aim-parse-worker.mjs
       - run: node --check tools/aim-session-bridge/lib/aim-official-dll-provider.mjs
+      - run: node --check tools/aim-session-bridge/tests/offline-pair.mjs
+      - name: Validate Windows offline launcher syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/aim-session-bridge/windows/Test-AiM-PairOffline.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
       - run: node tools/aim-session-bridge/tests/aim-parse-worker.test.mjs
       - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
       - run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; const r=buildAimBridgePackage(); if(r.version!=='p2.9.5.3.4'||!r.upgrade_from.includes('p2.9.5.3.3'))process.exit(1);"
