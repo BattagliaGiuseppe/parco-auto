@@ -248,7 +248,8 @@ type RoutingBundle = {
   assignments: DeviceAssignment[];
   stats: { bridges: number; needs_mapping: number; conflicts: number; resolved: number };
 };
-type MappingDraft = { carId: string; deviceId: string; replaceConflicts: boolean };
+type MappingDraft = { carId: string; deviceId: string; replaceConflicts: boolean; verified?: boolean };
+type ImportFilter = "pending" | "needs_mapping" | "conflict" | "blocked" | "resolved" | "all";
 type SecretState = { title: string; value: string } | null;
 
 const emptyBundle: RoutingBundle = {
@@ -275,7 +276,7 @@ function statusClass(status: RoutingObservation["status"]) {
 }
 function statusLabel(row: RoutingObservation) {
   if (row.reason_code === "mapping_configured_retry_required") return "Configurato · attesa bridge";
-  if (row.status === "resolved") return "Risolto";
+  if (row.status === "resolved") return "Routing risolto";
   if (row.status === "conflict") return "Conflitto";
   if (row.status === "blocked") return "Bloccato";
   return "Da associare";
@@ -290,6 +291,8 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   const [bridgeForm, setBridgeForm] = useState({ name: "AiM Bridge", machineName: "", deviceIds: [] as string[] });
   const [bridgeSelections, setBridgeSelections] = useState<Record<string, string[]>>({});
   const [mappingDrafts, setMappingDrafts] = useState<Record<string, MappingDraft>>({});
+  const [importFilter, setImportFilter] = useState<ImportFilter>("pending");
+  const [importSearch, setImportSearch] = useState("");
   const [secret, setSecret] = useState<SecretState>(null);
   const [healthSnapshot, setHealthSnapshot] = useState<{teamId: string; rows: Record<string, BridgeHealth>; refreshedAt: number}>({teamId: "", rows: {}, refreshedAt: 0});
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -420,7 +423,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
         if (!copy[o.id]) {
           const bridge = bridges.find((b) => b.id === o.bridge_id);
           const onlyDevice = bridge?.enabled_device_ids?.length === 1 ? bridge.enabled_device_ids[0] : "";
-          copy[o.id] = { carId: o.resolved_car_id || "", deviceId: o.resolved_device_id || onlyDevice || "", replaceConflicts: false };
+          copy[o.id] = { carId: o.resolved_car_id || "", deviceId: o.resolved_device_id || onlyDevice || "", replaceConflicts: false, verified: false };
         }
       }
       return copy;
@@ -430,10 +433,16 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
 
   useEffect(() => { void load(); }, [load]);
 
-  const queue = useMemo(
-    () => bundle.observations.filter((o) => o.status !== "resolved"),
-    [bundle.observations]
-  );
+  const queue = useMemo(() => {
+    const term = importSearch.trim().toLocaleLowerCase();
+    return bundle.observations.filter(o => {
+      if (importFilter === "pending" && o.status === "resolved") return false;
+      if (importFilter !== "pending" && importFilter !== "all" && o.status !== importFilter) return false;
+      if (!term) return true;
+      return [identityText(o.identity,"vehicle_profile","vehicle"),identityText(o.identity,"serial_number","external_device_id"),identityText(o.identity,"file_name"),o.file_sha256,o.reason_code,o.bridge_name,o.resolved_car_name,o.resolved_device_name].some(v=>String(v||"").toLocaleLowerCase().includes(term));
+    });
+  }, [bundle.observations,importFilter,importSearch]);
+  const blockedCount = bundle.observations.filter(o=>o.status==="blocked").length;
   const recentResolved = useMemo(
     () => bundle.observations.filter((o) => o.status === "resolved").slice(0, 10),
     [bundle.observations]
@@ -511,12 +520,16 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
   }
 
   async function saveMapping(observation: RoutingObservation) {
-    if (!canEdit) return;
+    if (!canEdit || !["needs_mapping","conflict"].includes(observation.status) || error || savingId) return;
     const draft = mappingDrafts[observation.id] || { carId: "", deviceId: "", replaceConflicts: false };
-    if (!draft.carId || !draft.deviceId) {
-      setError("Seleziona sia la vettura sia il logger da associare.");
+    if (!draft.carId || !draft.deviceId || !draft.verified) {
+      setError("Seleziona vettura e logger, poi conferma la verifica dei dati.");
       return;
     }
+    const selectedCar = bundle.cars.find(c=>c.id===draft.carId);
+    const selectedDevice = bundle.devices.find(d=>d.id===draft.deviceId && d.status==="active");
+    if (!selectedCar || !selectedDevice) { setError("Vettura o logger non disponibili nel team."); return; }
+    if (!confirm(`Confermare associazione a ${selectedCar.name} (telaio: ${selectedCar.chassis_number || "non registrato"}) con logger ${selectedDevice.name} dalla data della sessione ${fmtDate(observation.session_started_at)}? ${draft.replaceConflicts?"ATTENZIONE: è richiesta la correzione di associazioni preesistenti.":""} Il file non viene ancora importato.`)) return;
     setSavingId(`mapping-${observation.id}`); setError(null);
     const { error: rpcError } = await supabase.rpc("apply_connected_routing_mapping", {
       p_team_id: teamId,
@@ -526,7 +539,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
       p_replace_conflicts: draft.replaceConflicts,
     });
     setSavingId(null);
-    if (rpcError) setError(rpcError.message); else await load();
+    if (rpcError) setError(rpcError.message); else { setMappingDrafts(current=>({...current,[observation.id]:{...draft,verified:false,replaceConflicts:false}})); await load(); }
   }
 
   if (loading) {
@@ -593,9 +606,19 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
       </div>
 
       <div className="border-t border-neutral-200 p-4 dark:border-neutral-800">
-        <div className="mb-1 font-black">XRK da associare</div>
-        <div className="mb-3 text-xs text-neutral-500">Il mapping salva l'associazione ma non importa il file: il bridge dovrà rieseguire il resolver e ottenere <code>resolved</code>.</div>
-        {queue.length === 0 ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">Nessun XRK in attesa di associazione.</div> : <div className="space-y-3">
+        <div id="import-center" className="scroll-mt-6">
+          <h2 className="text-lg font-black">Centro importazioni AiM</h2>
+          <p className="mt-1 text-xs text-neutral-500">Ultime {bundle.observations.length} osservazioni di routing (massimo 100). XRK e XRZ possono avere osservazioni distinte. Questi contatori non sono il numero di sessioni ufficiali importate.</p>
+          <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {([["needs_mapping","Da associare",bundle.stats.needs_mapping],["conflict","Conflitti",bundle.stats.conflicts],["blocked","Bloccati",blockedCount],["resolved","Routing risolto",bundle.stats.resolved]] as const).map(([value,label,count])=><button type="button" key={value} aria-pressed={importFilter===value} onClick={()=>setImportFilter(value)} className={`rounded-lg border p-3 text-left text-xs dark:border-neutral-700 ${importFilter===value?"border-neutral-900 bg-neutral-100 dark:bg-neutral-800":"border-neutral-200"}`}><span className="block text-neutral-500">{label}</span><b className="text-xl">{count}</b></button>)}
+          </div>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <label className="flex-1 text-xs font-semibold">Cerca file, Vehicle, logger o motivo<input value={importSearch} onChange={e=>setImportSearch(e.target.value)} className="mt-1 block w-full rounded-lg border border-neutral-300 bg-transparent p-2 text-sm dark:border-neutral-700" placeholder="Es. G1-17-0011"/></label>
+            <label className="text-xs font-semibold">Stato<select value={importFilter} onChange={e=>setImportFilter(e.target.value as ImportFilter)} className="mt-1 block rounded-lg border border-neutral-300 bg-white p-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"><option value="pending">Da gestire</option><option value="needs_mapping">Da associare</option><option value="conflict">Conflitti</option><option value="blocked">Bloccati</option><option value="resolved">Routing risolto</option><option value="all">Tutti</option></select></label>
+          </div>
+          <div className="mb-3 text-xs text-neutral-500">Il mapping salva l'associazione ma non importa il file. Il Bridge deve rieseguire il resolver e la politica di importazione. Verifica le sessioni effettivamente ricevute nella sezione Sessioni automatiche recenti. Le anomalie successive al routing non sono ancora tutte registrate in questa coda.</div>
+        </div>
+        {queue.length === 0 ? <div className="rounded-xl border border-neutral-200 p-4 text-sm text-neutral-500 dark:border-neutral-700">{error?"Dati non aggiornati. Riprova il caricamento.":"Nessuna osservazione corrispondente ai filtri."}</div> : <div className="space-y-3">
           {queue.map((o) => {
             const vehicle = identityText(o.identity,"vehicle_profile","vehicle") || "—";
             const serial = identityText(o.identity,"serial_number","external_device_id") || "—";
@@ -604,17 +627,24 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
             const bridge = bundle.bridges.find((b) => b.id === o.bridge_id);
             const allowed = new Set(bridge?.enabled_device_ids || []);
             const deviceOptions = bundle.devices.filter((d) => d.status === "active");
+            const selectedCar = bundle.cars.find(c=>c.id===draft.carId);
+            const profileLooksLikeChassis = /^G1-[0-9-]+$/i.test(vehicle);
+            const chassisMismatch = Boolean(selectedCar && profileLooksLikeChassis && selectedCar.chassis_number && selectedCar.chassis_number.trim().toUpperCase()!==vehicle.trim().toUpperCase());
             return <div key={o.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
               <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
                 <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${statusClass(o.status)}`}>{statusLabel(o)}</span><span className="text-xs font-semibold">{o.bridge_name}</span></div><div className="mt-2 truncate text-sm font-bold" title={fileName}>{fileName}</div><div className="mt-1 text-xs text-neutral-500">Sessione: {fmtDate(o.session_started_at)} · rilevato {o.occurrences}×</div></div>
                 <div className="text-xs text-neutral-500 md:text-right"><div>Vehicle: <b className="text-neutral-800 dark:text-neutral-200">{vehicle}</b></div><div>Seriale/ID: <b className="text-neutral-800 dark:text-neutral-200">{serial}</b></div></div>
               </div>
               <div className="mt-3 rounded-lg bg-neutral-50 p-3 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300"><b>{o.reason_code}</b> · {o.message || "Verifica richiesta"}</div>
-              {canEdit && <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
-                <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300">Vettura<select value={draft.carId} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,carId:e.target.value}}))} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"><option value="">Seleziona vettura</option>{bundle.cars.map((c)=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-                <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300">Logger<select value={draft.deviceId} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,deviceId:e.target.value}}))} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"><option value="">Seleziona logger</option>{deviceOptions.map((d)=><option key={d.id} value={d.id}>{d.name} · {d.car_name}{allowed.has(d.id)?"":" · verrà autorizzato"}</option>)}</select></label>
-                <button disabled={savingId===`mapping-${o.id}` || !draft.carId || !draft.deviceId} onClick={() => void saveMapping(o)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-neutral-900 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-950"><Save size={13}/>{savingId===`mapping-${o.id}`?"Salvataggio...":"Salva mapping"}</button>
-                <label className="md:col-span-3 flex items-start gap-2 text-xs text-neutral-500"><input type="checkbox" checked={draft.replaceConflicts} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,replaceConflicts:e.target.checked}}))}/><span><b>Conferma correzione/spostamento</b>: abilita solo se stai correggendo un seriale già associato o spostando il logger da un'altra vettura a partire dalla data della sessione.</span></label>
+              {o.status==="resolved" && <p className="mt-2 text-xs text-neutral-500">Routing coerente: non equivale a importazione confermata.</p>}
+              {o.status==="blocked" && <p className="mt-2 text-xs text-neutral-500">Verificare il motivo del blocco. Nessuna associazione forzata da questa schermata.</p>}
+              {canEdit && ["needs_mapping","conflict"].includes(o.status) && <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+                <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300">Vettura<select value={draft.carId} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,carId:e.target.value,verified:false}}))} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"><option value="">Seleziona vettura</option>{bundle.cars.map((c)=><option key={c.id} value={c.id}>{c.name}{c.chassis_number?` · ${c.chassis_number}`:" · telaio non registrato"}</option>)}</select></label>
+                <label className="text-xs font-bold text-neutral-600 dark:text-neutral-300">Logger<select value={draft.deviceId} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,deviceId:e.target.value,verified:false}}))} className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"><option value="">Seleziona logger</option>{deviceOptions.map((d)=><option key={d.id} value={d.id}>{d.name} · {d.car_name}{allowed.has(d.id)?"":" · verrà autorizzato"}</option>)}</select></label>
+                <button disabled={Boolean(savingId) || Boolean(error) || !draft.carId || !draft.deviceId || !draft.verified} onClick={() => void saveMapping(o)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-neutral-900 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-950"><Save size={13}/>{savingId===`mapping-${o.id}`?"Salvataggio...":"Salva mapping"}</button>
+                {chassisMismatch && <p className="md:col-span-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Il profilo Vehicle non coincide con il numero di telaio della vettura selezionata. Potrebbe essere un alias legittimo: verifica con i dati reali prima di confermare.</p>}
+                <label className="md:col-span-3 flex items-start gap-2 text-xs text-neutral-500"><input type="checkbox" checked={draft.replaceConflicts} onChange={(e) => setMappingDrafts((all) => ({...all,[o.id]:{...draft,replaceConflicts:e.target.checked,verified:false}}))}/><span><b>Conferma correzione/spostamento</b>: abilita solo se stai correggendo un seriale già associato o spostando il logger da un'altra vettura a partire dalla data della sessione.</span></label>
+                <label className="md:col-span-3 flex items-start gap-2 text-xs font-semibold"><input type="checkbox" checked={Boolean(draft.verified)} onChange={e=>setMappingDrafts(all=>({...all,[o.id]:{...draft,verified:e.target.checked}}))}/><span>Ho verificato il profilo Vehicle, il telaio, il logger e la data della sessione. Confermo l'associazione a partire da {fmtDate(o.session_started_at)}.</span></label>
               </div>}
             </div>;
           })}
@@ -626,7 +656,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
         <div className="p-4"><div className="mb-3 font-black">Assegnazioni logger correnti</div>{currentAssignments.length===0?<div className="text-sm text-neutral-500">Nessun logger in modalità storico assegnazioni.</div>:<div className="space-y-2">{currentAssignments.map((a)=><div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-2 text-sm dark:border-neutral-800"><span><b>{a.device_name}</b><span className="block text-xs text-neutral-500">dal {fmtDate(a.valid_from)}</span></span><span className="font-bold">{a.car_name}</span></div>)}</div>}</div>
       </div>
 
-      {recentResolved.length > 0 && <div className="border-t border-neutral-200 p-4 dark:border-neutral-800"><div className="mb-2 text-xs font-bold uppercase text-neutral-500">Ultimi routing risolti</div><div className="flex flex-wrap gap-2">{recentResolved.map((o)=><span key={o.id} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">{identityText(o.identity,"vehicle_profile","vehicle") || o.resolved_device_name || "XRK"} → {o.resolved_car_name || "vettura"}</span>)}</div></div>}
+      {recentResolved.length > 0 && <div className="border-t border-neutral-200 p-4 dark:border-neutral-800"><div className="mb-2 text-xs font-bold uppercase text-neutral-500">Ultimi routing risolti (non conferma importazione)</div><div className="flex flex-wrap gap-2">{recentResolved.map((o)=><span key={o.id} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">{identityText(o.identity,"vehicle_profile","vehicle") || o.resolved_device_name || "XRK"} → {o.resolved_car_name || "vettura"}</span>)}</div></div>}
     </section>
 
     {showCreateBridge && <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4"><div className="w-full max-w-2xl rounded-3xl border border-neutral-200 bg-white p-6 text-neutral-900 shadow-2xl dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100"><h2 className="text-xl font-black">Registra AiM Bridge</h2><p className="mt-1 text-sm text-neutral-500">La Bridge Key identifica questa installazione Windows; i logger autorizzati possono essere modificati anche in seguito.</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm font-semibold">Nome bridge<input value={bridgeForm.name} onChange={(e)=>setBridgeForm({...bridgeForm,name:e.target.value})} className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-500" placeholder="PC Race Studio box"/></label><label className="text-sm font-semibold">Nome PC (opzionale)<input value={bridgeForm.machineName} onChange={(e)=>setBridgeForm({...bridgeForm,machineName:e.target.value})} className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:placeholder:text-neutral-500" placeholder="RACE-PC-01"/></label></div><div className="mt-4"><div className="mb-2 text-sm font-bold">Logger autorizzati</div><div className="grid max-h-60 gap-2 overflow-auto sm:grid-cols-2">{bundle.devices.filter((d)=>d.status==='active').map((d)=>{const checked=bridgeForm.deviceIds.includes(d.id);return <label key={d.id} className="flex items-start gap-2 rounded-xl border border-neutral-200 p-3 text-sm dark:border-neutral-800"><input type="checkbox" checked={checked} onChange={(e)=>setBridgeForm({...bridgeForm,deviceIds:e.target.checked?[...new Set([...bridgeForm.deviceIds,d.id])]:bridgeForm.deviceIds.filter((id)=>id!==d.id)})}/><span><b>{d.name}</b><span className="block text-xs text-neutral-500">{d.car_name}{d.serial_number?` · ${d.serial_number}`:""}</span></span></label>})}</div></div><div className="mt-5 flex justify-end gap-2"><button onClick={()=>setShowCreateBridge(false)} className="rounded-xl border border-neutral-300 px-4 py-2 font-semibold dark:border-neutral-700">Annulla</button><button disabled={savingId==='create-bridge'||!bridgeForm.name.trim()} onClick={()=>void createBridge()} className="rounded-xl bg-neutral-900 px-4 py-2 font-bold text-white disabled:opacity-40 dark:bg-white dark:text-neutral-950">{savingId==='create-bridge'?"Creazione...":"Crea e genera Bridge Key"}</button></div></div></div>}
