@@ -4,7 +4,7 @@ const ok={duplicate:false,session_id:"session-1",batch_id:"batch-1"};
 assert.deepEqual(c(200,ok),{kind:"uploaded",reason:"imported"});
 assert.deepEqual(c(200,{...ok,duplicate:true}),{kind:"uploaded",reason:"duplicate"});
 for(const invalid of [null,{}, {ok:true}, {...ok,session_id:null}, {...ok,batch_id:""}, {...ok,duplicate:"false"}]) assert.equal(c(200,invalid).kind,"retry");
-for(const reason_code of ["historical_hours_review","duplicate_conflict","routing_review"]) assert.deepEqual(c(409,{reason_code}),{kind:"review",reason:reason_code});
+for(const reason_code of ["historical_hours_review","duplicate_conflict","routing_review","manual_turn_review"]) assert.deepEqual(c(409,{reason_code}),{kind:"review",reason:reason_code});
 assert.equal(c(409,{}).kind,"review");
 for(const reason_code of ["canonical_invalid","payload_invalid"]) assert.deepEqual(c(400,{reason_code}),{kind:"blocked",reason:reason_code});
 for(const status of [401,403,408,429,500,502,503]) assert.equal(c(status,{reason_code:"historical_hours_review"}).kind,"retry");
