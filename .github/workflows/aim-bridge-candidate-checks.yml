@@ -31,6 +31,7 @@ jobs:
           if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
       - run: node tools/aim-session-bridge/tests/aim-parse-worker.test.mjs
       - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
+      - run: node tools/aim-session-bridge/tests/import-outcome.test.mjs
       - run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; const r=buildAimBridgePackage(); if(r.version!=='p2.9.5.3.4'||!r.upgrade_from.includes('p2.9.5.3.3'))process.exit(1);"
   web-build:
     runs-on: ubuntu-latest
