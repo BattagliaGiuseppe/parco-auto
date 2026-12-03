@@ -18,7 +18,7 @@ const isInside = (parent, child) => {
 function runWorker(request, timeoutMs = 180000) {
   return new Promise((resolvePromise, reject) => {
     const child = fork(workerPath, ["--aim-parse-worker"], {
-      execArgv: [], windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"]
+      execArgv: [], cwd: request.scratch, windowsHide: true, stdio: ["ignore", "ignore", "ignore", "ipc"]
     });
     let reply, failure, timedOut = false;
     const timer = setTimeout(() => {
@@ -64,7 +64,8 @@ export async function parseAimIsolated(filePath, options) {
     return await runWorker({
       filePath: resolve(filePath), scratch,
       fileStat: { mtimeMs: options.fileStat.mtimeMs, size: options.fileStat.size },
-      timingProvider: options.timingProvider, aimDllPath: options.aimDllPath
+      timingProvider: options.timingProvider,
+      aimDllPath: (options.aimDllPath || process.env.MM_AIM_DLL_PATH) ? resolve(options.aimDllPath || process.env.MM_AIM_DLL_PATH) : ""
     });
   } finally {
     await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
