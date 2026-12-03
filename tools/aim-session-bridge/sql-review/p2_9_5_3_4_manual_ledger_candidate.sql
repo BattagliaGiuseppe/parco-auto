@@ -7,7 +7,7 @@ create table public.manual_turn_hour_movements (
  car_id uuid not null,
  actor_user_id uuid,
  operation_id uuid not null,
- target_kind text not null check(target_kind in ('car','component')),
+ target_kind text not null check(target_kind in ('car','component','mount')),
  target_id uuid not null,
  counter_name text not null,
  before_value numeric,
@@ -15,7 +15,8 @@ create table public.manual_turn_hour_movements (
  recorded_at timestamptz not null default clock_timestamp(),
  unique(operation_id,target_kind,target_id,counter_name),
  check((target_kind='car' and counter_name in ('hours','total_hours')) or
- (target_kind='component' and counter_name in ('hours','life_hours','work_hours'))),
+ (target_kind='component' and counter_name in ('hours','life_hours','work_hours')) or
+ (target_kind='mount' and counter_name='hours_used')),
  check(after_value>=0),
  check(target_kind<>'car' or target_id=car_id)
 );
