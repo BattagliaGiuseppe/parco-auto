@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import ImportAttempts from "./ImportAttempts";
 
 type Batch = {id:string; external_batch_id:string; status:string; received_at:string; processed_at:string|null};
 type Session = {id:string; ingest_batch_id:string; car_id:string; started_at:string; track_name:string|null; engine_seconds:number|null; laps_count:number|null; status:string; reconciliation_status:string|null};
@@ -63,6 +64,7 @@ export default function ImportHistory({teamId,cars}:{teamId:string;cars:{id:stri
     <div className="overflow-x-auto"><table className="min-w-full text-left text-xs"><thead className="text-neutral-500"><tr><th className="p-2">Ricezione</th><th className="p-2">Sessione / vettura</th><th className="p-2">Giri / motore</th><th className="p-2">Esito</th></tr></thead><tbody>
       {visible.map(r=>{const s=r.sessions.length===1?r.sessions[0]:null;return <tr key={r.batch.id} className="border-t border-neutral-200 dark:border-neutral-800"><td className="p-2">{date(r.batch.received_at)}<details className="mt-1"><summary className="cursor-pointer">ID batch</summary><code className="block max-w-[240px] break-all">{r.batch.external_batch_id}</code></details></td><td className="p-2">{s?<><b>{s.track_name||"Circuito non rilevato"}</b><div>{date(s.started_at)} · {cars.find(c=>c.id===s.car_id)?.name||"Vettura non disponibile"}</div></>:"—"}</td><td className="p-2">{s?`${s.laps_count??"—"} giri · ${s.engine_seconds==null?"—":(Number(s.engine_seconds)/3600).toFixed(4)+" h"}`:"—"}</td><td className="p-2 font-semibold">{status(r)}</td></tr>;})}
     </tbody></table></div>}
-    <p className="mt-3 text-xs text-neutral-500">Un batch confermato non certifica da solo la correttezza delle ore storiche. I tentativi duplicati e i rifiuti prima della scrittura non sono ancora conteggiati in questo registro.</p>
+    <p className="mt-3 text-xs text-neutral-500">Un batch confermato non certifica da solo la correttezza delle ore storiche. I tentativi sono mostrati separatamente nello storico sottostante.</p>
+    <ImportAttempts key={teamId} teamId={teamId}/>
   </section>;
 }
