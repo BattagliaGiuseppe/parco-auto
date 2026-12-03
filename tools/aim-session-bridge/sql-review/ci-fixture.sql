@@ -36,10 +36,10 @@ create table public.connected_session_laps (
 );
 create table public.ci_hours_calls (session_id uuid references public.connected_sessions(id), called_at timestamptz default now());
 -- Deliberately do not make this counter unique: a repeated application must be visible.
-create function public.apply_connected_session_hours(p_session uuid) returns numeric language plpgsql as $$
+create function public.apply_connected_session_hours(p_session_id uuid) returns numeric language plpgsql as $$
 begin
  perform pg_sleep(0.7);
- insert into public.ci_hours_calls(session_id) values(p_session);
+ insert into public.ci_hours_calls(session_id) values(p_session_id);
  return 0.1;
 end $$;
 create function public.reconcile_connected_session(p_session uuid,p_force boolean) returns jsonb language sql as $$
