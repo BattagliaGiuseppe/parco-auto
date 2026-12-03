@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, Download, KeyRound, Plus, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
+import ImportHistory from "./ImportHistory";
 
 type RoutingCar = { id: string; name: string; chassis_number?: string | null };
 type RoutingDevice = {
@@ -628,8 +629,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
             const allowed = new Set(bridge?.enabled_device_ids || []);
             const deviceOptions = bundle.devices.filter((d) => d.status === "active");
             const selectedCar = bundle.cars.find(c=>c.id===draft.carId);
-            const profileLooksLikeChassis = /^G1-[0-9-]+$/i.test(vehicle);
-            const chassisMismatch = Boolean(selectedCar && profileLooksLikeChassis && selectedCar.chassis_number && selectedCar.chassis_number.trim().toUpperCase()!==vehicle.trim().toUpperCase());
+            const chassisMismatch = Boolean(selectedCar && vehicle !== "—" && selectedCar.chassis_number && selectedCar.chassis_number.trim().toUpperCase()!==vehicle.trim().toUpperCase());
             return <div key={o.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
               <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
                 <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-bold ${statusClass(o.status)}`}>{statusLabel(o)}</span><span className="text-xs font-semibold">{o.bridge_name}</span></div><div className="mt-2 truncate text-sm font-bold" title={fileName}>{fileName}</div><div className="mt-1 text-xs text-neutral-500">Sessione: {fmtDate(o.session_started_at)} · rilevato {o.occurrences}×</div></div>
@@ -651,6 +651,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
         </div>}
       </div>
 
+      <div className="border-t border-neutral-200 px-4 pb-4 dark:border-neutral-800"><ImportHistory key={teamId} teamId={teamId} cars={bundle.cars}/></div>
       <div className="grid border-t border-neutral-200 dark:border-neutral-800 lg:grid-cols-2">
         <div className="p-4 lg:border-r lg:border-neutral-200 lg:dark:border-neutral-800"><div className="mb-3 font-black">Vehicle Race Studio attivi</div>{currentAliases.length===0?<div className="text-sm text-neutral-500">Nessun alias Vehicle configurato.</div>:<div className="space-y-2">{currentAliases.map((a)=><div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-2 text-sm dark:border-neutral-800"><span><b>{a.alias_value}</b><span className="block text-xs text-neutral-500">{a.provider} · dal {fmtDate(a.valid_from)}</span></span><span className="font-bold">{a.car_name}</span></div>)}</div>}</div>
         <div className="p-4"><div className="mb-3 font-black">Assegnazioni logger correnti</div>{currentAssignments.length===0?<div className="text-sm text-neutral-500">Nessun logger in modalità storico assegnazioni.</div>:<div className="space-y-2">{currentAssignments.map((a)=><div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-2 text-sm dark:border-neutral-800"><span><b>{a.device_name}</b><span className="block text-xs text-neutral-500">dal {fmtDate(a.valid_from)}</span></span><span className="font-bold">{a.car_name}</span></div>)}</div>}</div>
