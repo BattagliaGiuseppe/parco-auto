@@ -190,5 +190,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message, reason_code: reasonCode, contract: "connected_bridge_official_ingest" }, { status });
   }
 
+  // The journal wrapper commits known rejections as data, not SQL exceptions.
+  if (data && typeof data === "object" && "import_rejected" in data && data.import_rejected === true) {
+    const rejected = data as { reason_code?: unknown; error?: unknown };
+    const reason = String(rejected.reason_code || "");
+    const review = ["historical_hours_review", "duplicate_conflict", "routing_review"].includes(reason);
+    const blocked = ["canonical_invalid", "payload_invalid"].includes(reason);
+    return NextResponse.json({ error: String(rejected.error || "Importazione rifiutata"), reason_code: reason, contract: "connected_bridge_official_ingest" }, { status: review ? 409 : blocked ? 400 : 503, headers: { "Cache-Control": "no-store" } });
+  }
   return NextResponse.json(data, { status: 200, headers: { "Cache-Control": "no-store" } });
 }
