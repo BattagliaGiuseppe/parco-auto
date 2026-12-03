@@ -41,6 +41,7 @@ declare
   v_source_hash text;
   v_logger_serial text;
   v_matches integer;
+  v_manual_candidates jsonb;
 begin
   if coalesce(char_length(p_bridge_key),0)<20 then raise exception 'Bridge Key non valida'; end if;
   if coalesce(trim(p_external_batch_id),'')='' or char_length(p_external_batch_id)>200 then raise exception 'external_batch_id non valido'; end if;
@@ -239,25 +240,33 @@ begin
     raise exception 'Routing conflict: possibile sessione AiM equivalente già importata; revisione necessaria';
   end if;
 
-  -- Conservative manual-turn guard. Manual recorded_at can be data-entry time,
-  -- not on-track start; consider the event day as well as recorded date.
-  -- No automatic matching, reversal or manual-row mutation.
-  if exists (
-    select 1
-      from public.event_car_turns t
-      join public.event_cars ec on ec.id=t.event_car_id and ec.team_id=t.team_id
-      join public.events e on e.id=ec.event_id and e.team_id=ec.team_id
-     where t.team_id=v_team_id and ec.car_id=v_car_id
-       and t.connected_session_id is null
-       and coalesce(t.hours_source,'turn')<>'connected'
-       and coalesce(t.minutes,0)>0
-       and (
-         (v_started_at at time zone 'Europe/Rome')::date between e.date and coalesce(e.end_date,e.date)
-         or (t.recorded_at at time zone 'Europe/Rome')::date between
-            (v_started_at at time zone 'Europe/Rome')::date and (v_ended_at at time zone 'Europe/Rome')::date
-       )
-  ) then
-    raise exception 'Manual turn review: possibile turno manuale già contabilizzato; verifica necessaria';
+  -- Conservative manual-turn guard. Snapshot only validated, team-scoped evidence.
+  -- Exception DETAIL is consumed exclusively by the authenticated journal wrapper.
+  select coalesce(jsonb_agg(q.item order by q.turn_id),'[]'::jsonb) into v_manual_candidates
+  from (
+    select t.id as turn_id,jsonb_build_object(
+      'turn_id',t.id,'event_id',e.id,'car_id',ec.car_id,
+      'manual_minutes',t.minutes,'recorded_at',t.recorded_at,
+      'manual_hours',t.minutes/60.0,'logger_hours',v_engine_seconds/3600.0,
+      'theoretical_delta_hours',(v_engine_seconds-t.minutes*60.0)/3600.0,
+      'can_apply',false
+    ) as item
+    from public.event_car_turns t
+    join public.event_cars ec on ec.id=t.event_car_id and ec.team_id=t.team_id
+    join public.events e on e.id=ec.event_id and e.team_id=ec.team_id
+    where t.team_id=v_team_id and ec.car_id=v_car_id
+      and t.connected_session_id is null and coalesce(t.hours_source,'turn')<>'connected'
+      and coalesce(t.minutes,0)>0
+      and ((v_started_at at time zone 'Europe/Rome')::date between e.date and coalesce(e.end_date,e.date)
+        or (t.recorded_at at time zone 'Europe/Rome')::date between (v_started_at at time zone 'Europe/Rome')::date and (v_ended_at at time zone 'Europe/Rome')::date)
+    order by t.id limit 21
+  ) q;
+  if jsonb_array_length(v_manual_candidates)>0 then
+    raise exception 'Manual turn review: possibile turno manuale già contabilizzato; verifica necessaria'
+      using detail=jsonb_build_object('schema','manual_review_snapshot_v1','car_id',v_car_id,
+       'engine_seconds',v_engine_seconds,'track_seconds',v_track_seconds,'laps_count',v_laps_count,
+       'candidates',v_manual_candidates,'candidate_limit_exceeded',jsonb_array_length(v_manual_candidates)>20,
+       'can_apply',false)::text;
   end if;
 
   v_payload:=p_payload||jsonb_build_object('source','external_logger','ingest_contract_version','p2.9.5.2.4');
