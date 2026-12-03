@@ -11,6 +11,7 @@ create table public.connected_bridge_import_attempts (
  reason_code text not null,
  session_id uuid,
  batch_id uuid,
+ review_snapshot jsonb,
  recorded_at timestamptz not null default clock_timestamp()
 );
 create index connected_bridge_import_attempts_team_time on public.connected_bridge_import_attempts(team_id,recorded_at desc);
@@ -33,6 +34,8 @@ declare
  v_outcome text;
  v_reason text;
  v_message text;
+ v_detail text;
+ v_review_snapshot jsonb;
  v_started timestamptz;
  v_hash text;
  v_session uuid;
@@ -63,10 +66,24 @@ begin
    v_outcome:=case when (r->>'duplicate')::boolean then 'duplicate' else 'imported' end;
    v_reason:=v_outcome;
  exception when raise_exception then
-   get stacked diagnostics v_message=message_text;
+   get stacked diagnostics v_message=message_text,v_detail=pg_exception_detail;
    v_session:=null;v_batch:=null;
    -- Only known business rejections are journaled; unexpected errors propagate.
-   if v_message like 'Manual turn review:%' then v_outcome:='review';v_reason:='manual_turn_review';
+   if v_message like 'Manual turn review:%' then
+     v_outcome:='review';v_reason:='manual_turn_review';
+     -- Evidence is server-generated, never taken from a client-supplied snapshot.
+     if coalesce(char_length(v_detail),0) between 2 and 32000 then
+       begin
+         v_review_snapshot:=v_detail::jsonb;
+         if v_review_snapshot->>'schema' is distinct from 'manual_review_snapshot_v1'
+           or jsonb_typeof(v_review_snapshot->'candidates') is distinct from 'array'
+           or v_review_snapshot->'can_apply' is distinct from 'false'::jsonb
+           or not exists(select 1 from public.cars c where c.id=(v_review_snapshot->>'car_id')::uuid and c.team_id=k.team_id)
+         then v_review_snapshot:=null;
+         end if;
+       exception when invalid_text_representation then v_review_snapshot:=null;
+       end;
+     end if;
    elsif v_message like 'Historical hours review:%' then v_outcome:='review';v_reason:='historical_hours_review';
    elsif v_message like 'Routing conflict:%' then v_outcome:='review';v_reason:='duplicate_conflict';
    elsif v_message like 'Routing bridge non risolto:%' then v_outcome:='review';v_reason:='routing_review';
@@ -76,8 +93,8 @@ begin
    end if;
    r:=jsonb_build_object('error',v_message,'reason_code',v_reason,'import_rejected',true);
  end;
- insert into public.connected_bridge_import_attempts(team_id,bridge_id,source_sha256,external_batch_id,session_started_at,outcome,reason_code,session_id,batch_id)
- values(k.team_id,b.id,v_hash,p_external_batch_id,v_started,v_outcome,v_reason,v_session,v_batch);
+ insert into public.connected_bridge_import_attempts(team_id,bridge_id,source_sha256,external_batch_id,session_started_at,outcome,reason_code,session_id,batch_id,review_snapshot)
+ values(k.team_id,b.id,v_hash,p_external_batch_id,v_started,v_outcome,v_reason,v_session,v_batch,v_review_snapshot);
  return r;
 end;
 $function$;
