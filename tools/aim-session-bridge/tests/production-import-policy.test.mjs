@@ -19,6 +19,8 @@ function realVallelungaPayload() {
     track_name: "Vallelunga",
     metadata: {
       timing_basis: "aim_metadata",
+      // Synthetic validated metadata for the positive policy fixture.
+      date_validation: { status: "validated", format: "mdy", raw_date: "04/19/2026", raw_time: "11:42:29", official_ingest_ready: true },
       timing_validation: {
         provider: "aim_official_dll",
         official_ingest_ready: true,
@@ -76,4 +78,20 @@ function realVallelungaPayload() {
   assert(result.blocking_reasons.includes("timed_laps_valid"));
 }
 
-console.log("P2.9.4.4 production import policy tests: OK");
+// Date validation must remain fail-closed for every non-ready case.
+for (const dateValidation of [
+  undefined,
+  { status: "ambiguous", official_ingest_ready: false },
+  { status: "invalid", official_ingest_ready: false },
+  { status: "validated", official_ingest_ready: false },
+  { status: "ambiguous", official_ingest_ready: true },
+]) {
+  const payload = realVallelungaPayload();
+  payload.metadata.date_validation = dateValidation;
+  const result = evaluateAimProductionImport(payload);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.automatic_official_ingest, false);
+  assert(result.blocking_reasons.includes("session_date_metadata_validated"));
+}
+
+console.log("P2.9.5.3.4 production import policy tests: OK");
