@@ -8,7 +8,7 @@ export const PACKAGE_FILES = Object.freeze([
   "INSTALL_WINDOWS.bat", "UPDATE_WINDOWS.bat", "STATUS_WINDOWS.bat", "TEST_PAIR_OFFLINE.bat",
   "GUIDA_WINDOWS.txt", "package.json", "config.example.json", "src.mjs",
   "lib/aim-date.mjs", "lib/aim-official-dll-provider.mjs", "lib/aim-parser.mjs", "lib/aim-parse-worker.mjs",
-  "lib/lap-normalization.mjs", "lib/production-import-policy.mjs",
+  "lib/lap-normalization.mjs", "lib/production-import-policy.mjs", "lib/import-outcome.mjs",
   "native/install-aim-official-dll.ps1", "native/prepare-x64-staging.ps1", "native/read-aim-official.ps1",
   "windows/Install-AiM-Bridge.ps1", "windows/Run-AiM-Bridge.ps1", "windows/Start-AiM-Bridge.ps1",
   "windows/Status-AiM-Bridge.ps1", "windows/Stop-AiM-Bridge.ps1", "windows/Uninstall-AiM-Bridge.ps1",
