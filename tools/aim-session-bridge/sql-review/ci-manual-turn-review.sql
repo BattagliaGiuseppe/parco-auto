@@ -31,6 +31,15 @@ begin
  if (select count(*) from public.connected_sessions)<>n or (select count(*) from public.connected_ingest_batches)<>batches or (select count(*) from public.connected_hour_ledger)<>ledgers or (select hours from public.cars where id=car) is distinct from old_hours or (select jsonb_agg(to_jsonb(c) order by c.id) from public.components c) is distinct from old_components then raise exception 'Manual turn rejection changed official counters';end if;
  if not exists(select 1 from public.event_car_turns where id=turn and minutes=30 and hours_source='turn' and connected_session_id is null) then raise exception 'Original manual turn changed';end if;
  if not exists(select 1 from public.connected_bridge_import_attempts where team_id=a and reason_code='manual_turn_review' and outcome='review' and session_id is null) then raise exception 'Missing manual turn journal';end if;
+ if not exists(select 1 from public.connected_bridge_import_attempts j where j.team_id=a and j.reason_code='manual_turn_review'
+   and j.review_snapshot->>'schema'='manual_review_snapshot_v1'
+   and j.review_snapshot->>'car_id'=car::text
+   and j.review_snapshot->'can_apply'='false'::jsonb
+   and jsonb_array_length(j.review_snapshot->'candidates')=1
+   and j.review_snapshot#>>'{candidates,0,turn_id}'=turn::text
+   and (j.review_snapshot#>>'{candidates,0,manual_hours}')::numeric=0.5
+   and abs((j.review_snapshot#>>'{candidates,0,theoretical_delta_hours}')::numeric-(300.0-1800.0)/3600.0)<0.000000001
+ ) then raise exception 'Missing or incorrect comparison snapshot';end if;
  -- An exact, already imported AiM duplicate is not confused with a manual turn.
  r:=public.ingest_connected_session_from_bridge('fixture-team1-bridge-A-key',public.ci_identity('2026-06-14 16:00:00+00',repeat('1',64)),'aim-xrk:'||repeat('1',64),public.ci_payload('2026-06-14 16:00:00+00',repeat('1',64),repeat('1',64)));
  if r->>'duplicate' is distinct from 'true' then raise exception 'Existing duplicate no longer recognized';end if;
