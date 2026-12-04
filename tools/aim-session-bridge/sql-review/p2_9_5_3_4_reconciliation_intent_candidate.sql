@@ -1,0 +1,64 @@
+-- REVIEW ONLY. Operator intent is not permission to change counters yet.
+-- Bind the decision to one immutable server attempt and one original operation.
+create table public.manual_aim_reconciliation_intents (
+ id uuid primary key default gen_random_uuid(),
+ team_id uuid not null,
+ attempt_id uuid not null unique references public.connected_bridge_import_attempts(id),
+ turn_id uuid not null,
+ original_operation_id uuid not null,
+ car_id uuid not null,
+ actor_user_id uuid not null,
+ reason text not null check(length(trim(reason)) between 1 and 500),
+ created_at timestamptz not null default clock_timestamp()
+);
+alter table public.manual_aim_reconciliation_intents enable row level security;
+revoke all on public.manual_aim_reconciliation_intents from public,anon,authenticated;
+grant select on public.manual_aim_reconciliation_intents to authenticated;
+create policy manual_aim_intent_read on public.manual_aim_reconciliation_intents for select to authenticated
+ using(public.has_team_permission(team_id,'devices.view'));
+-- Internal validation helper; no exposed write RPC until real operator permission
+-- and atomic Bridge consumption are verified. No changes to counters or turns.
+create function public.validate_manual_aim_intent(p_attempt uuid,p_turn uuid,p_reason text)
+returns jsonb language plpgsql security invoker set search_path=pg_catalog,public
+as $$
+declare
+ j public.connected_bridge_import_attempts%rowtype;
+ t public.event_car_turns%rowtype;
+ v_car uuid; v_op uuid; v_count integer; v_candidate jsonb;
+begin
+ if auth.uid() is null or coalesce(length(trim(p_reason)),0) not between 1 and 500 then
+  raise exception 'Reconciliation review: identità o motivazione mancante';end if;
+ select * into j from public.connected_bridge_import_attempts where id=p_attempt;
+ if not found or j.reason_code<>'manual_turn_review' or j.outcome<>'review'
+  or j.review_snapshot->>'schema' is distinct from 'manual_review_snapshot_v1'
+  or j.review_snapshot->'candidate_limit_exceeded' is distinct from 'false'::jsonb
+  or jsonb_typeof(j.review_snapshot->'candidates') is distinct from 'array'
+ then raise exception 'Reconciliation review: tentativo non valido';end if;
+ perform pg_advisory_xact_lock(hashtextextended('mm-aim-ingest:'||j.team_id::text,0));
+ if jsonb_array_length(j.review_snapshot->'candidates')<>1 then
+  raise exception 'Reconciliation review: più turni compatibili';end if;
+ v_candidate:=j.review_snapshot->'candidates'->0;
+ if v_candidate->>'turn_id' is distinct from p_turn::text then
+  raise exception 'Reconciliation review: turno non corrispondente';end if;
+ select * into t from public.event_car_turns where id=p_turn and team_id=j.team_id;
+ if not found or t.connected_session_id is not null or coalesce(t.hours_source,'turn')='connected'
+  or t.minutes is null or t.minutes<=0
+  or t.minutes::numeric is distinct from (v_candidate->>'manual_minutes')::numeric
+  or t.recorded_at is distinct from (v_candidate->>'recorded_at')::timestamptz
+ then raise exception 'Reconciliation review: turno modificato o non valido';end if;
+ select ec.car_id into v_car from public.event_cars ec where ec.id=t.event_car_id and ec.team_id=j.team_id;
+ if v_car is null or v_car::text is distinct from j.review_snapshot->>'car_id' then
+  raise exception 'Reconciliation review: vettura non corrispondente';end if;
+ select count(distinct m.operation_id) into v_count from public.manual_turn_hour_movements m
+ where m.team_id=j.team_id and m.turn_id=t.id and m.car_id=v_car
+ and not exists(select 1 from public.manual_turn_hour_reversals r where r.original_operation_id=m.operation_id or r.reversal_operation_id=m.operation_id);
+ if v_count<>1 then raise exception 'Reconciliation review: attribuzione originale non univoca';end if;
+ select m.operation_id into v_op from public.manual_turn_hour_movements m
+ where m.team_id=j.team_id and m.turn_id=t.id and m.car_id=v_car
+ and not exists(select 1 from public.manual_turn_hour_reversals r where r.original_operation_id=m.operation_id or r.reversal_operation_id=m.operation_id)
+ limit 1;
+ return jsonb_build_object('team_id',j.team_id,'attempt_id',j.id,'turn_id',t.id,'car_id',v_car,
+ 'original_operation_id',v_op,'actor_user_id',auth.uid(),'reason',trim(p_reason),'can_apply',false);
+end;
+$$;
+revoke all on function public.validate_manual_aim_intent(uuid,uuid,text) from public,anon,authenticated,service_role;
