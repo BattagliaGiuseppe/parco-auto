@@ -62,3 +62,25 @@ begin
 end;
 $$;
 revoke all on function public.validate_manual_aim_intent(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- Authorization records intent only; no import, deletion or hours update.
+create function public.authorize_manual_aim_reconciliation(p_attempt uuid,p_turn uuid,p_reason text)
+returns uuid language plpgsql security definer set search_path=pg_catalog,public
+as $$
+declare v_team uuid; v jsonb; v_id uuid;
+begin
+ select team_id into v_team from public.connected_bridge_import_attempts where id=p_attempt;
+ if v_team is null or auth.uid() is null
+ or not coalesce(public.has_team_permission(v_team,'devices.edit'),false)
+ or not coalesce(public.has_team_permission(v_team,'events.edit'),false)
+ then raise exception 'Reconciliation review: autorizzazione negata' using errcode='42501';end if;
+ v:=public.validate_manual_aim_intent(p_attempt,p_turn,p_reason);
+ if (v->>'team_id')::uuid is distinct from v_team then raise exception 'Reconciliation review: team non corrispondente';end if;
+ insert into public.manual_aim_reconciliation_intents(team_id,attempt_id,turn_id,original_operation_id,car_id,actor_user_id,reason)
+ values(v_team,p_attempt,p_turn,(v->>'original_operation_id')::uuid,(v->>'car_id')::uuid,auth.uid(),trim(p_reason))
+ returning id into v_id;
+ return v_id;
+end;
+$$;
+revoke all on function public.authorize_manual_aim_reconciliation(uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.authorize_manual_aim_reconciliation(uuid,uuid,text) to authenticated;
