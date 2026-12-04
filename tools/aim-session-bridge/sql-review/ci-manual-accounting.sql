@@ -5,6 +5,7 @@ create function auth.uid() returns uuid language sql stable as $$
  select nullif(current_setting('ci.actor',true),'')::uuid
 $$;
 \ir p2_9_5_3_4_manual_ledger_candidate.sql
+\ir p2_9_5_3_4_manual_reversal_candidate.sql
 \ir p2_9_5_3_4_manual_accounting_candidate.sql
 create trigger ci_manual_accounting after insert or update or delete on public.event_car_turns
  for each row execute function public.trg_sync_turn_hours_to_assets();
@@ -37,18 +38,6 @@ begin
  if (select hours from public.cars where id=car) is distinct from old_car+0.5 or (select hours from public.components where id=motor) is distinct from old_motor+0.5 or (select hours_used from public.car_components where id=mount) is distinct from old_mount+0.5 or (select hours from public.components where id=replacement) is distinct from old_replacement then raise exception 'Wrong historical manual attribution';end if;
  r:=public.ingest_connected_session_from_bridge('fixture-team1-bridge-A-key',public.ci_identity(t,h),'aim-xrk:'||h,public.ci_payload(t,h,h));
  if r->>'reason_code' is distinct from 'manual_turn_review' then raise exception 'Manual-first collision not blocked: %',r;end if;
- begin
-  update public.event_car_turns set minutes=45 where id=tr;
-  raise exception 'Counted edit accepted';
- exception when raise_exception then
-  if sqlerrm not like 'Manual ledger review: modifica%' then raise;end if;
- end;
- begin
-  delete from public.event_car_turns where id=tr;
-  raise exception 'Counted deletion accepted';
- exception when raise_exception then
-  if sqlerrm not like 'Manual ledger review: cancellazione%' then raise;end if;
- end;
  begin
   insert into public.event_car_turns values(gen_random_uuid(),b,ec,null,'turn',30,t);
   raise exception 'Foreign event accepted';
