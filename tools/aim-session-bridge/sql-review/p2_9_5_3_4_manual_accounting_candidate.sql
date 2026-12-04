@@ -1,5 +1,4 @@
--- REVIEW ONLY. New manual turns only; changes/deletion of counted turns fail closed
--- until exact ledger-based reversal is implemented. No legacy reconstruction.
+-- REVIEW ONLY. Load reversal helper before using edits/deletes. No legacy reconstruction.
 create or replace function public.trg_sync_turn_hours_to_assets()
 returns trigger language plpgsql security definer set search_path=pg_catalog,public
 as $$
@@ -7,7 +6,7 @@ declare
  v_car uuid; v_team uuid; v_time timestamptz; v_h numeric; v_op uuid:=gen_random_uuid();
  v_actor uuid:=auth.uid(); v_mounts uuid[]; v_components uuid[];
  v_old_count boolean:=false; v_new_count boolean:=false;
- v_before record; v_after record;
+ v_before record; v_after record; v_original uuid; v_original_count integer;
 begin
  if tg_op in ('UPDATE','DELETE') then
   v_old_count:=coalesce(old.hours_source,'turn')<>'connected' and coalesce(old.minutes,0)>0;
@@ -16,19 +15,35 @@ begin
   if coalesce(new.minutes,0)<0 then raise exception 'Durata turno negativa';end if;
   v_new_count:=coalesce(new.hours_source,'turn')<>'connected' and coalesce(new.minutes,0)>0;
  end if;
- if tg_op='DELETE' then
-  if v_old_count then raise exception 'Manual ledger review: cancellazione contabilizzata non autorizzata';end if;
-  return old;
- end if;
  if tg_op='UPDATE' then
-  if v_old_count and new.team_id=old.team_id and new.id=old.id
-   and new.event_car_id=old.event_car_id and new.minutes=old.minutes
+  if new.team_id is distinct from old.team_id or new.id is distinct from old.id then
+   raise exception 'Manual ledger review: identità turno immutabile';end if;
+  if new.event_car_id is not distinct from old.event_car_id and new.minutes is not distinct from old.minutes
    and new.recorded_at is not distinct from old.recorded_at
    and new.hours_source is not distinct from old.hours_source
    and new.connected_session_id is not distinct from old.connected_session_id then return new;end if;
-  if v_old_count or v_new_count then raise exception 'Manual ledger review: modifica contabilizzata non autorizzata';end if;
-  return new;
+  if coalesce(old.hours_source,'turn')='connected' or coalesce(new.hours_source,'turn')='connected' then
+   if v_old_count or v_new_count then raise exception 'Manual ledger review: cambio origine richiede riconciliazione';end if;
+   return new;
+  end if;
  end if;
+ if v_old_count then
+  if v_actor is null then raise exception 'Manual ledger review: identità operatore mancante';end if;
+  perform pg_advisory_xact_lock(hashtextextended('mm-aim-ingest:'||old.team_id::text,0));
+  select count(distinct m.operation_id) into v_original_count
+   from public.manual_turn_hour_movements m
+   where m.team_id=old.team_id and m.turn_id=old.id
+    and not exists(select 1 from public.manual_turn_hour_reversals r
+     where r.original_operation_id=m.operation_id or r.reversal_operation_id=m.operation_id);
+  if v_original_count<>1 then raise exception 'Manual ledger review: attribuzione originale non univoca';end if;
+  select m.operation_id into v_original from public.manual_turn_hour_movements m
+   where m.team_id=old.team_id and m.turn_id=old.id
+    and not exists(select 1 from public.manual_turn_hour_reversals r
+     where r.original_operation_id=m.operation_id or r.reversal_operation_id=m.operation_id) limit 1;
+  perform public.reverse_manual_turn_operation(old.team_id,old.id,v_original,
+   case when tg_op='DELETE' then 'Cancellazione turno manuale' else 'Modifica turno manuale' end);
+ end if;
+ if tg_op='DELETE' then return old;end if;
  if not v_new_count then return new;end if;
  if v_actor is null or new.connected_session_id is not null or new.recorded_at is null then
   raise exception 'Manual ledger review: identità o orario non verificato';
