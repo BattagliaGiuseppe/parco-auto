@@ -1,5 +1,4 @@
 \set ON_ERROR_STOP on
-\ir p2_9_5_3_4_manual_reversal_candidate.sql
 -- Each psql invocation has a separate session; initialize the fixture actor here.
 select set_config('ci.actor','00000000-0000-0000-0000-000000000701',false);
 do $$
