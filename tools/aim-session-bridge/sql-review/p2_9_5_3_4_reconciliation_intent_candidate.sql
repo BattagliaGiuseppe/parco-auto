@@ -84,3 +84,72 @@ end;
 $$;
 revoke all on function public.authorize_manual_aim_reconciliation(uuid,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.authorize_manual_aim_reconciliation(uuid,uuid,text) to authenticated;
+
+-- Applied receipt preserves original turn including notes, driver and fuel.
+-- The private consumer must write it in the same transaction as the official
+-- session, reversal, and turn conversion. No direct client mutations.
+create table public.manual_aim_reconciliation_receipts(
+ intent_id uuid primary key references public.manual_aim_reconciliation_intents(id),
+ team_id uuid not null,
+ turn_id uuid not null unique,
+ session_id uuid not null unique references public.connected_sessions(id),
+ reversal_operation_id uuid not null unique references public.manual_turn_hour_reversals(reversal_operation_id),
+ original_turn jsonb not null check(jsonb_typeof(original_turn)='object'),
+ applied_at timestamptz not null default clock_timestamp()
+);
+alter table public.manual_aim_reconciliation_receipts enable row level security;
+revoke all on public.manual_aim_reconciliation_receipts from public,anon,authenticated;
+grant select on public.manual_aim_reconciliation_receipts to authenticated;
+create policy manual_aim_receipt_read on public.manual_aim_reconciliation_receipts for select to authenticated
+ using(public.has_team_permission(team_id,'devices.view') and public.has_team_permission(team_id,'events.view'));
+
+-- Re-evaluate the approving actor, without forging auth.uid() or JWT claims.
+-- Mirrors the current production has_team_permission implementation.
+create function public.manual_aim_actor_permission(p_team uuid,p_actor uuid,p_permission text)
+returns boolean language sql stable security invoker set search_path=pg_catalog,public
+as $$
+ select coalesce((select case when tu.role='owner' then true
+  else coalesce((select tup.is_allowed from public.team_user_permissions tup
+   where tup.team_user_id=tu.id and tup.permission_code=p_permission),
+   exists(select 1 from public.role_permissions rp where rp.role=tu.role and rp.permission_code=p_permission)) end
+  from public.team_users tu where tu.team_id=p_team and tu.auth_user_id=p_actor
+   and coalesce(tu.is_active,true)
+   and exists(select 1 from public.app_permissions ap where ap.code=p_permission)
+  order by tu.created_at asc limit 1),false)
+$$;
+revoke all on function public.manual_aim_actor_permission(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- Resolve only a previously authorized exact attempt. Caller MUST hold team lock.
+-- This is read-only and does not permit skipping the manual guard yet.
+create function public.find_manual_aim_approved_intent(
+ p_team uuid,p_car uuid,p_bridge uuid,p_hash text,p_batch text,p_started timestamptz,
+ p_candidates jsonb,p_engine numeric,p_track numeric,p_laps integer)
+returns uuid language plpgsql security invoker set search_path=pg_catalog,public
+as $$
+declare v_id uuid; v_n integer;
+begin
+ if jsonb_typeof(p_candidates) is distinct from 'array' then return null;end if;
+ if jsonb_array_length(p_candidates)<>1 then return null;end if;
+ select count(*),min(i.id::text)::uuid into v_n,v_id
+ from public.manual_aim_reconciliation_intents i
+ join public.connected_bridge_import_attempts j on j.id=i.attempt_id and j.team_id=i.team_id
+ where i.team_id=p_team and i.car_id=p_car and j.bridge_id=p_bridge
+ and j.source_sha256=p_hash and j.external_batch_id=p_batch and j.session_started_at=p_started
+ and j.outcome='review' and j.reason_code='manual_turn_review'
+ and j.review_snapshot->'candidates'=p_candidates
+ and (j.review_snapshot->>'engine_seconds')::numeric=p_engine
+ and (j.review_snapshot->>'track_seconds')::numeric=p_track
+ and (j.review_snapshot->>'laps_count')::integer=p_laps
+ and i.turn_id::text=p_candidates->0->>'turn_id'
+ and i.created_at>clock_timestamp()-interval '24 hours'
+ and not exists(select 1 from public.manual_aim_reconciliation_receipts r where r.intent_id=i.id)
+ and public.manual_aim_actor_permission(i.team_id,i.actor_user_id,'devices.edit')
+ and public.manual_aim_actor_permission(i.team_id,i.actor_user_id,'events.edit')
+ and exists(select 1 from public.manual_turn_hour_movements m where m.team_id=i.team_id
+  and m.turn_id=i.turn_id and m.car_id=i.car_id and m.operation_id=i.original_operation_id)
+ and not exists(select 1 from public.manual_turn_hour_reversals r where r.original_operation_id=i.original_operation_id);
+ if v_n<>1 then return null;end if;
+ return v_id;
+end;
+$$;
+revoke all on function public.find_manual_aim_approved_intent(uuid,uuid,uuid,text,text,timestamptz,jsonb,numeric,numeric,integer) from public,anon,authenticated,service_role;
