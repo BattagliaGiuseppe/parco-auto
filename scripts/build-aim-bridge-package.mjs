@@ -5,14 +5,14 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
 
 export const PACKAGE_FILES = Object.freeze([
-  "INSTALL_WINDOWS.bat", "UPDATE_WINDOWS.bat", "STATUS_WINDOWS.bat",
+  "INSTALL_WINDOWS.bat", "UPDATE_WINDOWS.bat", "STATUS_WINDOWS.bat", "TEST_PAIR_OFFLINE.bat",
   "GUIDA_WINDOWS.txt", "package.json", "config.example.json", "src.mjs",
-  "lib/aim-date.mjs", "lib/aim-official-dll-provider.mjs", "lib/aim-parser.mjs",
-  "lib/lap-normalization.mjs", "lib/production-import-policy.mjs",
+  "lib/aim-date.mjs", "lib/aim-official-dll-provider.mjs", "lib/aim-parser.mjs", "lib/aim-parse-worker.mjs",
+  "lib/lap-normalization.mjs", "lib/production-import-policy.mjs", "lib/import-outcome.mjs",
   "native/install-aim-official-dll.ps1", "native/prepare-x64-staging.ps1", "native/read-aim-official.ps1",
   "windows/Install-AiM-Bridge.ps1", "windows/Run-AiM-Bridge.ps1", "windows/Start-AiM-Bridge.ps1",
   "windows/Status-AiM-Bridge.ps1", "windows/Stop-AiM-Bridge.ps1", "windows/Uninstall-AiM-Bridge.ps1",
-  "windows/Upgrade-BridgeHealth.ps1",
+  "windows/Upgrade-BridgeHealth.ps1", "windows/Test-AiM-PairOffline.ps1", "tests/offline-pair.mjs",
 ]);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 function crc32(bytes) {
@@ -81,8 +81,8 @@ export function buildAimBridgePackage(projectRoot = process.cwd()) {
   });
   const source = entries.find(e => e.name === "src.mjs").bytes.toString("utf8");
   const version = source.match(/^const BRIDGE_VERSION = "(p\d+(?:\.\d+)+)";$/m)?.[1];
-  if (version !== "p2.9.5.3.3") throw new Error("Review release metadata and updater before publishing another version");
-  const upgradeFrom = ["p2.9.5.2.4", "p2.9.5.3.1", "p2.9.5.3.2"];
+  if (version !== "p2.9.5.3.4") throw new Error("Review release metadata and updater before publishing another version");
+  const upgradeFrom = ["p2.9.5.2.4", "p2.9.5.3.1", "p2.9.5.3.2", "p2.9.5.3.3"];
   const files = Object.fromEntries(entries.map(e => [e.name, sha256(e.bytes)]));
   const inside = { version, upgrade_from: upgradeFrom, files };
   const manifestBytes = Buffer.from(JSON.stringify(inside, null, 2) + "\n", "utf8");

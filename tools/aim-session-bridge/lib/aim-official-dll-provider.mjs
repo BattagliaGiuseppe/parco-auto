@@ -57,6 +57,8 @@ export function readAimOfficialDllSession(filePath, { dllPath = "" } = {}) {
     encoding: "utf8",
     windowsHide: true,
     maxBuffer: 64 * 1024 * 1024,
+    timeout: 120000,
+    killSignal: "SIGKILL",
   });
 
   if (run.error) throw run.error;
