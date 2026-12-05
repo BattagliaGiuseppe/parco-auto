@@ -23,6 +23,20 @@ begin
    and new.hours_source is not distinct from old.hours_source
    and new.connected_session_id is not distinct from old.connected_session_id then return new;end if;
   if coalesce(old.hours_source,'turn')='connected' or coalesce(new.hours_source,'turn')='connected' then
+   -- Only the internal transaction can create a matching receipt. No caller-supplied flags.
+   if v_old_count and coalesce(new.hours_source,'turn')='connected'
+    and new.connected_session_id is not null and old.connected_session_id is null
+    and new.event_car_id=old.event_car_id and to_regclass('public.manual_aim_reconciliation_receipts') is not null then
+    if exists(select 1 from public.manual_aim_reconciliation_receipts r
+      join public.manual_aim_reconciliation_intents i on i.id=r.intent_id and i.team_id=r.team_id
+      join public.manual_turn_hour_reversals v on v.reversal_operation_id=r.reversal_operation_id
+       and v.team_id=r.team_id and v.turn_id=r.turn_id and v.original_operation_id=i.original_operation_id
+      join public.connected_sessions s on s.id=r.session_id and s.team_id=r.team_id and s.car_id=i.car_id
+      where r.team_id=old.team_id and r.turn_id=old.id and r.session_id=new.connected_session_id
+       and r.original_turn=to_jsonb(old) and i.turn_id=old.id and v.actor_user_id=i.actor_user_id
+       and new.minutes=greatest(1,round(coalesce(nullif(s.track_seconds,0),s.engine_seconds)/60.0)::integer))
+    then return new;end if;
+   end if;
    if v_old_count or v_new_count then raise exception 'Manual ledger review: cambio origine richiede riconciliazione';end if;
    return new;
   end if;
