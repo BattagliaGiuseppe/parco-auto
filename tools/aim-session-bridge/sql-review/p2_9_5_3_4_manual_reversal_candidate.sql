@@ -15,11 +15,11 @@ grant select on public.manual_turn_hour_reversals to authenticated;
 create policy manual_reversal_read on public.manual_turn_hour_reversals for select to authenticated
  using(public.has_team_permission(team_id,'devices.view'));
 
-create function public.reverse_manual_turn_operation(p_team uuid,p_turn uuid,p_operation uuid,p_reason text)
+create function public.reverse_manual_turn_operation_for_actor(p_team uuid,p_turn uuid,p_operation uuid,p_reason text,p_actor uuid)
 returns uuid language plpgsql security invoker set search_path=pg_catalog,public
 as $$
 declare
- m record; v_car uuid; v_actor uuid:=auth.uid(); v_op uuid:=gen_random_uuid();
+ m record; v_car uuid; v_actor uuid:=p_actor; v_op uuid:=gen_random_uuid();
  v_current numeric; v_new numeric; v_rows integer; v_count integer; v_time timestamptz;
 begin
  if v_actor is null or coalesce(length(trim(p_reason)),0) not between 1 and 500 then
@@ -81,4 +81,10 @@ begin
  return v_op;
 end;
 $$;
+revoke all on function public.reverse_manual_turn_operation_for_actor(uuid,uuid,uuid,text,uuid) from public,anon,authenticated,service_role;
+
+-- Only trusted callers can supply an actor, and the approval consumer rechecks permissions.
+create function public.reverse_manual_turn_operation(p_team uuid,p_turn uuid,p_operation uuid,p_reason text)
+returns uuid language sql security invoker set search_path=pg_catalog,public
+as $ select public.reverse_manual_turn_operation_for_actor(p_team,p_turn,p_operation,p_reason,auth.uid()) $;
 revoke all on function public.reverse_manual_turn_operation(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
