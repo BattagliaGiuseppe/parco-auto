@@ -86,5 +86,5 @@ revoke all on function public.reverse_manual_turn_operation_for_actor(uuid,uuid,
 -- Only trusted callers can supply an actor, and the approval consumer rechecks permissions.
 create function public.reverse_manual_turn_operation(p_team uuid,p_turn uuid,p_operation uuid,p_reason text)
 returns uuid language sql security invoker set search_path=pg_catalog,public
-as $ select public.reverse_manual_turn_operation_for_actor(p_team,p_turn,p_operation,p_reason,auth.uid()) $;
+as $wrapper$ select public.reverse_manual_turn_operation_for_actor(p_team,p_turn,p_operation,p_reason,auth.uid()) $wrapper$;
 revoke all on function public.reverse_manual_turn_operation(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
