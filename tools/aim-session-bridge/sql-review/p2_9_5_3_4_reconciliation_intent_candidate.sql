@@ -3,7 +3,7 @@
 create table public.manual_aim_reconciliation_intents (
  id uuid primary key default gen_random_uuid(),
  team_id uuid not null,
- attempt_id uuid not null unique references public.connected_bridge_import_attempts(id),
+ attempt_id uuid not null references public.connected_bridge_import_attempts(id),
  turn_id uuid not null,
  original_operation_id uuid not null,
  car_id uuid not null,
@@ -15,7 +15,7 @@ alter table public.manual_aim_reconciliation_intents enable row level security;
 revoke all on public.manual_aim_reconciliation_intents from public,anon,authenticated;
 grant select on public.manual_aim_reconciliation_intents to authenticated;
 create policy manual_aim_intent_read on public.manual_aim_reconciliation_intents for select to authenticated
- using(public.has_team_permission(team_id,'devices.view'));
+ using(public.has_team_permission(team_id,'devices.view') and public.has_team_permission(team_id,'events.view'));
 -- Internal validation helper; no exposed write RPC until real operator permission
 -- and atomic Bridge consumption are verified. No changes to counters or turns.
 create function public.validate_manual_aim_intent(p_attempt uuid,p_turn uuid,p_reason text)
@@ -76,6 +76,17 @@ begin
  then raise exception 'Reconciliation review: autorizzazione negata' using errcode='42501';end if;
  v:=public.validate_manual_aim_intent(p_attempt,p_turn,p_reason);
  if (v->>'team_id')::uuid is distinct from v_team then raise exception 'Reconciliation review: team non corrispondente';end if;
+ -- Do not authorize an old attempt for a session already imported, or create
+ -- overlapping valid approvals for the same manual operation. Team lock held.
+ if exists(select 1 from public.connected_bridge_import_attempts j
+   join public.connected_bridge_import_attempts done on done.team_id=j.team_id
+     and done.external_batch_id=j.external_batch_id and done.outcome in ('imported','duplicate')
+   where j.id=p_attempt and j.team_id=v_team)
+ then raise exception 'Reconciliation review: sessione già importata';end if;
+ if exists(select 1 from public.manual_aim_reconciliation_intents i
+   where i.team_id=v_team and i.original_operation_id=(v->>'original_operation_id')::uuid
+   and i.created_at>clock_timestamp()-interval '24 hours')
+ then raise exception 'Reconciliation review: autorizzazione già presente';end if;
  insert into public.manual_aim_reconciliation_intents(team_id,attempt_id,turn_id,original_operation_id,car_id,actor_user_id,reason)
  values(v_team,p_attempt,p_turn,(v->>'original_operation_id')::uuid,(v->>'car_id')::uuid,auth.uid(),trim(p_reason))
  returning id into v_id;
