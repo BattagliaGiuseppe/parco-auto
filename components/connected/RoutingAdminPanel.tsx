@@ -283,7 +283,7 @@ function statusLabel(row: RoutingObservation) {
   return "Da associare";
 }
 
-export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string; canEdit: boolean }) {
+export default function RoutingAdminPanel({ teamId, canEdit, canAuthorizeReconciliation=false }: { teamId: string; canEdit: boolean; canAuthorizeReconciliation?: boolean }) {
   const [bundle, setBundle] = useState<RoutingBundle>(emptyBundle);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -651,7 +651,7 @@ export default function RoutingAdminPanel({ teamId, canEdit }: { teamId: string;
         </div>}
       </div>
 
-      <div className="border-t border-neutral-200 px-4 pb-4 dark:border-neutral-800"><ImportHistory key={teamId} teamId={teamId} cars={bundle.cars}/></div>
+      <div className="border-t border-neutral-200 px-4 pb-4 dark:border-neutral-800"><ImportHistory key={teamId} teamId={teamId} cars={bundle.cars} canAuthorizeReconciliation={canAuthorizeReconciliation}/></div>
       <div className="grid border-t border-neutral-200 dark:border-neutral-800 lg:grid-cols-2">
         <div className="p-4 lg:border-r lg:border-neutral-200 lg:dark:border-neutral-800"><div className="mb-3 font-black">Vehicle Race Studio attivi</div>{currentAliases.length===0?<div className="text-sm text-neutral-500">Nessun alias Vehicle configurato.</div>:<div className="space-y-2">{currentAliases.map((a)=><div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-2 text-sm dark:border-neutral-800"><span><b>{a.alias_value}</b><span className="block text-xs text-neutral-500">{a.provider} · dal {fmtDate(a.valid_from)}</span></span><span className="font-bold">{a.car_name}</span></div>)}</div>}</div>
         <div className="p-4"><div className="mb-3 font-black">Assegnazioni logger correnti</div>{currentAssignments.length===0?<div className="text-sm text-neutral-500">Nessun logger in modalità storico assegnazioni.</div>:<div className="space-y-2">{currentAssignments.map((a)=><div key={a.id} className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 p-2 text-sm dark:border-neutral-800"><span><b>{a.device_name}</b><span className="block text-xs text-neutral-500">dal {fmtDate(a.valid_from)}</span></span><span className="font-bold">{a.car_name}</span></div>)}</div>}</div>
