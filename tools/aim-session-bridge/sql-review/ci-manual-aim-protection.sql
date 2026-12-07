@@ -107,7 +107,7 @@ declare
  ec uuid:='00000000-0000-0000-0000-000000000852';
  tr uuid:='00000000-0000-0000-0000-000000000853';
  t timestamptz:='2026-06-22 10:00:00+00';
- h text:=repeat('c',64); r jsonb; s uuid; baseline numeric;
+ h text:=encode(extensions.digest('ci-normal-official-projection-2026-06-22','sha256'),'hex'); r jsonb; s uuid; baseline numeric;
 begin
  insert into public.events(id,team_id,date,end_date) values(e,a,'2026-06-22','2026-06-22');
  insert into public.event_cars values(ec,a,e,car);
