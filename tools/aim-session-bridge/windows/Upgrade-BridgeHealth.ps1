@@ -12,6 +12,18 @@ foreach ($required in @((Join-Path $app "src.mjs"), (Join-Path $app "windows\Sto
 foreach ($file in $files) {
   if (-not (Test-Path -LiteralPath (Join-Path $sourceRoot $file) -PathType Leaf)) { throw "File aggiornamento mancante: $file" }
 }
+# Verify the release manifest before stopping or changing the installed Bridge.
+$manifestPath = Join-Path $sourceRoot "release-manifest.json"
+if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Manifest aggiornamento mancante. Estrarre lo ZIP completo." }
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+if ($manifest.version -ne "p2.9.5.3.4" -or -not $manifest.files) { throw "Manifest aggiornamento non valido." }
+foreach ($file in $files) {
+  $relative = $file.Replace('\','/')
+  $property = $manifest.files.PSObject.Properties[$relative]
+  if (-not $property -or [string]$property.Value -notmatch '^[a-f0-9]{64}$') { throw "Hash mancante: $file" }
+  $actual = (Get-FileHash -LiteralPath (Join-Path $sourceRoot $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actual -cne [string]$property.Value) { throw "Integrita' pacchetto non valida: $file" }
+}
 if (-not (Select-String -LiteralPath (Join-Path $sourceRoot "src.mjs") -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.4";' -Quiet)) { throw "Versione sorgente non corretta." }
 $installedSource = Join-Path $app "src.mjs"
 if (Select-String -LiteralPath $installedSource -SimpleMatch 'const BRIDGE_VERSION = "p2.9.5.3.4";' -Quiet) {
@@ -26,6 +38,7 @@ foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-d
   if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi Node fallito: $script" }
 }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app "windows\Stop-AiM-Bridge.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Arresto Bridge fallito. Aggiornamento annullato." }
 Start-Sleep -Seconds 2
 $statusPath = Join-Path $data "status.json"
 if (Test-Path -LiteralPath $statusPath) {
@@ -35,7 +48,7 @@ if (Test-Path -LiteralPath $statusPath) {
     if ($proc -and $proc.ProcessName -match '^node$') { throw "Bridge ancora attivo. Arrestarlo prima di aggiornare." }
   }
 }
-$backup = Join-Path $root ("backup-health-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+$backup = Join-Path $root ("backup-health-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [guid]::NewGuid().ToString("N").Substring(0,8))
 New-Item -ItemType Directory -Path $backup -Force | Out-Null
 foreach ($file in $files) {
   $old = Join-Path $app $file
@@ -45,6 +58,11 @@ foreach ($file in $files) {
 }
 try {
   foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $sourceRoot $file) -Destination (Join-Path $app $file) -Force }
+  foreach ($file in $files) {
+    $expected = [string]$manifest.files.PSObject.Properties[$file.Replace('\','/')].Value
+    $actual = (Get-FileHash -LiteralPath (Join-Path $app $file) -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -cne $expected) { throw "Verifica file installato fallita: $file" }
+  }
   foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")) {
     & $node --check (Join-Path $app $script)
     if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi installata fallito: $script" }
