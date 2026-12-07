@@ -21,7 +21,7 @@ function status(row:Row) {
   if (row.sessions[0].reconciliation_status==="not_applicable") return "Importata · nessun turno pista";
   return "Importata · attività da verificare";
 }
-export default function ImportHistory({teamId,cars}:{teamId:string;cars:{id:string;name:string}[]}) {
+export default function ImportHistory({teamId,cars,canAuthorizeReconciliation=false}:{teamId:string;cars:{id:string;name:string}[];canAuthorizeReconciliation?:boolean}) {
   const [snapshot,setSnapshot]=useState<{teamId:string;rows:Row[];at:string}|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState(false);
@@ -65,6 +65,6 @@ export default function ImportHistory({teamId,cars}:{teamId:string;cars:{id:stri
       {visible.map(r=>{const s=r.sessions.length===1?r.sessions[0]:null;return <tr key={r.batch.id} className="border-t border-neutral-200 dark:border-neutral-800"><td className="p-2">{date(r.batch.received_at)}<details className="mt-1"><summary className="cursor-pointer">ID batch</summary><code className="block max-w-[240px] break-all">{r.batch.external_batch_id}</code></details></td><td className="p-2">{s?<><b>{s.track_name||"Circuito non rilevato"}</b><div>{date(s.started_at)} · {cars.find(c=>c.id===s.car_id)?.name||"Vettura non disponibile"}</div></>:"—"}</td><td className="p-2">{s?`${s.laps_count??"—"} giri · ${s.engine_seconds==null?"—":(Number(s.engine_seconds)/3600).toFixed(4)+" h"}`:"—"}</td><td className="p-2 font-semibold">{status(r)}</td></tr>;})}
     </tbody></table></div>}
     <p className="mt-3 text-xs text-neutral-500">Un batch confermato non certifica da solo la correttezza delle ore storiche. I tentativi sono mostrati separatamente nello storico sottostante.</p>
-    <ImportAttempts key={teamId} teamId={teamId}/>
+    <ImportAttempts key={teamId} teamId={teamId} canAuthorizeReconciliation={canAuthorizeReconciliation}/>
   </section>;
 }
