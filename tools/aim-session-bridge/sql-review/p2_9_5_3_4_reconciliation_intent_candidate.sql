@@ -46,7 +46,7 @@ begin
   or t.minutes::numeric is distinct from (v_candidate->>'manual_minutes')::numeric
   or t.recorded_at is distinct from (v_candidate->>'recorded_at')::timestamptz
  then raise exception 'Reconciliation review: turno modificato o non valido';end if;
- select ec.car_id into v_car from public.event_cars ec where ec.id=t.event_car_id and ec.team_id=j.team_id;
+ select ec.car_id into v_car from public.event_cars ec join public.events e on e.id=ec.event_id and e.team_id=ec.team_id where ec.id=t.event_car_id and ec.team_id=j.team_id and e.id::text=v_candidate->>'event_id';
  if v_car is null or v_car::text is distinct from j.review_snapshot->>'car_id' then
   raise exception 'Reconciliation review: vettura non corrispondente';end if;
  select count(distinct m.operation_id) into v_count from public.manual_turn_hour_movements m
@@ -57,6 +57,12 @@ begin
  where m.team_id=j.team_id and m.turn_id=t.id and m.car_id=v_car
  and not exists(select 1 from public.manual_turn_hour_reversals r where r.original_operation_id=m.operation_id or r.reversal_operation_id=m.operation_id)
  limit 1;
+ -- A snapshot taken before the current accounting operation is stale even
+ -- if the operator later restores the original duration and timestamp.
+ if exists(select 1 from public.manual_turn_hour_movements m
+  where m.team_id=j.team_id and m.turn_id=t.id and m.operation_id=v_op
+   and m.recorded_at>j.recorded_at)
+ then raise exception 'Reconciliation review: tentativo precedente alla modifica del turno';end if;
  return jsonb_build_object('team_id',j.team_id,'attempt_id',j.id,'turn_id',t.id,'car_id',v_car,
  'original_operation_id',v_op,'actor_user_id',auth.uid(),'reason',trim(p_reason),'can_apply',false);
 end;
