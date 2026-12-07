@@ -93,6 +93,18 @@ begin
  if r->>'reason_code' is distinct from 'manual_turn_review'
  or exists(select 1 from public.manual_aim_reconciliation_receipts where intent_id=i)
  then raise exception 'Stale approval replayed after matching minutes restored: %',r;end if;
+ begin
+  perform public.authorize_manual_aim_reconciliation(j,m,'obsolete snapshot');
+  raise exception 'Stale snapshot authorized again';
+ exception when raise_exception then
+  if sqlerrm not like 'Reconciliation review: tentativo precedente%' then raise;end if;
+ end;
+ -- A new attempt, recorded after the edit, can be independently approved.
+ select id into j from public.connected_bridge_import_attempts where source_sha256=h
+ and review_snapshot is not null order by recorded_at desc,id desc limit 1;
+ if public.authorize_manual_aim_reconciliation(j,m,'fresh review after edit') is null then
+  raise exception 'Fresh review not authorizable';end if;
+
 end $$;
 select 'PASS protected official turns, annotations, forged links, zero-minute bypass, stale approvals' as result;
 
