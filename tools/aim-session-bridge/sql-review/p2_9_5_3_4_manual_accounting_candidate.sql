@@ -28,9 +28,9 @@ begin
     or not exists(select 1 from public.connected_sessions s
      join public.event_cars ec on ec.id=new.event_car_id and ec.team_id=new.team_id and ec.car_id=s.car_id
      where s.id=new.connected_session_id and s.team_id=new.team_id and s.activity_type='track'
-      and new.minutes=greatest(0,case when coalesce(s.track_seconds,s.engine_seconds,0)>0
-       then greatest(1,round(coalesce(nullif(s.track_seconds,0),s.engine_seconds,0)/60.0)::integer)
-       else 0 end)
+      and new.minutes=greatest(
+       case when coalesce(s.track_seconds,s.engine_seconds,0)>0 then 1 else 0 end,
+       round(coalesce(nullif(s.track_seconds,0),s.engine_seconds,0)/60.0)::integer)
       and new.recorded_at=coalesce(s.track_entry_at,s.started_at)
       and (s.event_car_turn_id is null or s.event_car_turn_id=new.id))
     or exists(select 1 from public.event_car_turns t where t.connected_session_id=new.connected_session_id and t.id<>new.id)
