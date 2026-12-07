@@ -15,14 +15,44 @@ begin
   if coalesce(new.minutes,0)<0 then raise exception 'Durata turno negativa';end if;
   v_new_count:=coalesce(new.hours_source,'turn')<>'connected' and coalesce(new.minutes,0)>0;
  end if;
+ -- Official turns are projections of the connected session, not independent
+ -- accounting records. Direct deletion or origin/link changes are unsafe.
+ if tg_op='DELETE' then
+  if coalesce(old.hours_source,'turn')='connected' or old.connected_session_id is not null then
+   raise exception 'Manual ledger review: turno automatico protetto';
+  end if;
+ end if;
+ if tg_op='INSERT' then
+  if coalesce(new.hours_source,'turn')='connected' or new.connected_session_id is not null then
+   if coalesce(new.hours_source,'turn')<>'connected' or new.connected_session_id is null
+    or not exists(select 1 from public.connected_sessions s
+     join public.event_cars ec on ec.id=new.event_car_id and ec.team_id=new.team_id and ec.car_id=s.car_id
+     where s.id=new.connected_session_id and s.team_id=new.team_id and s.activity_type='track'
+      and new.minutes=greatest(0,case when coalesce(s.track_seconds,s.engine_seconds,0)>0
+       then greatest(1,round(coalesce(nullif(s.track_seconds,0),s.engine_seconds,0)/60.0)::integer)
+       else 0 end)
+      and new.recorded_at=coalesce(s.track_entry_at,s.started_at)
+      and (s.event_car_turn_id is null or s.event_car_turn_id=new.id))
+    or exists(select 1 from public.event_car_turns t where t.connected_session_id=new.connected_session_id and t.id<>new.id)
+   then raise exception 'Manual ledger review: collegamento automatico non valido';end if;
+   return new;
+  end if;
+ end if;
  if tg_op='UPDATE' then
   if new.team_id is distinct from old.team_id or new.id is distinct from old.id then
    raise exception 'Manual ledger review: identità turno immutabile';end if;
   if new.event_car_id is not distinct from old.event_car_id and new.minutes is not distinct from old.minutes
    and new.recorded_at is not distinct from old.recorded_at
    and new.hours_source is not distinct from old.hours_source
-   and new.connected_session_id is not distinct from old.connected_session_id then return new;end if;
-  if coalesce(old.hours_source,'turn')='connected' or coalesce(new.hours_source,'turn')='connected' then
+   and new.connected_session_id is not distinct from old.connected_session_id then
+   if coalesce(old.hours_source,'turn')='connected' or old.connected_session_id is not null then
+    if (to_jsonb(new)->'laps') is distinct from (to_jsonb(old)->'laps')
+     or (to_jsonb(new)->'event_session_id') is distinct from (to_jsonb(old)->'event_session_id')
+    then raise exception 'Manual ledger review: dati automatici protetti';end if;
+   end if;
+   return new;
+  end if;
+  if coalesce(old.hours_source,'turn')='connected' or coalesce(new.hours_source,'turn')='connected' or old.connected_session_id is not null or new.connected_session_id is not null then
    -- Only the internal transaction can create a matching receipt. No caller-supplied flags.
    if v_old_count and coalesce(new.hours_source,'turn')='connected'
     and new.connected_session_id is not null and old.connected_session_id is null
@@ -37,8 +67,7 @@ begin
        and new.minutes=greatest(1,round(coalesce(nullif(s.track_seconds,0),s.engine_seconds)/60.0)::integer))
     then return new;end if;
    end if;
-   if v_old_count or v_new_count then raise exception 'Manual ledger review: cambio origine richiede riconciliazione';end if;
-   return new;
+   raise exception 'Manual ledger review: cambio origine o dati automatici richiede riconciliazione';
   end if;
  end if;
  if v_old_count then
