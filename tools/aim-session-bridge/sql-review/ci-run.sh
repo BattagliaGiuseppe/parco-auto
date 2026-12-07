@@ -43,6 +43,7 @@ psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-accounting.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-reversal.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-edit-delete.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-aim-reconciliation.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-aim-protection.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-aim-concurrency.sql"
 psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_race_manual()" >"$tmp/manual" &
 manual=$!
