@@ -16,6 +16,8 @@ try {
     'import { dirname } from "node:path";',
     'const requireExpectedCwd=p=>realpathSync(dirname(p));',
     'export function parseAimSession(buffer, options) {',
+    '  if(process.env.MM_BRIDGE_KEY||process.env.CI_CUSTOM_BRIDGE_SECRET||process.env.NODE_OPTIONS) throw new Error("credential or preload inherited");',
+    '  if(options.fileName==="timeout.xrz") { const end=Date.now()+30000; while(Date.now()<end){} }',
     '  const end=Date.now()+250; while(Date.now()<end){}',
     '  if(realpathSync(process.cwd())!==requireExpectedCwd(options.filePath)) throw new Error("worker cwd not isolated");',
     '  if(options.fileName==="bad.xrz") throw new Error("test parser error");',
@@ -24,6 +26,9 @@ try {
     '  return {payload:{metadata:{source_file_name:options.fileName}}, staged:options.filePath};',
     '}'
   ].join("\n"));
+  process.env.MM_BRIDGE_KEY = "synthetic-only-no-real-key";
+  process.env.CI_CUSTOM_BRIDGE_SECRET = "synthetic-custom-secret";
+  process.env.NODE_OPTIONS = "--require=nonexistent-worker-preload";
   const { parseAimIsolated } = await import(pathToFileURL(join(sandbox, "aim-parse-worker.mjs")).href);
   const call = async name => {
     const path = join(watch, name);
@@ -48,6 +53,14 @@ try {
   await assert.rejects(call("bad.xrz"), /test parser error/);
   await call("session.xrk");
   console.log("PASS error propagation and subsequent parse");
+  console.log("PASS parser receives neither Bridge credentials nor NODE_OPTIONS");
+  const timeoutPath=join(watch,"timeout.xrz");
+  await writeFile(timeoutPath,"synthetic timeout");
+  const started=Date.now();
+  await assert.rejects(parseAimIsolated(timeoutPath,{fileStat:await stat(timeoutPath),watchFolders:[watch],timingProvider:"auto",timeoutMs:1000}),/Timeout elaborazione AiM/);
+  assert(Date.now()-started<18000,"worker timeout did not terminate promptly");
+  await call("session.xrk");
+  console.log("PASS isolated worker timeout and subsequent parse recovery");
   const path = join(watch, "session.xrz");
   await assert.rejects(parseAimIsolated(path, { fileStat: await stat(path), watchFolders: [tmpdir()] }), /Cartella temporanea/);
   console.log("PASS scratch inside watched root rejected");
