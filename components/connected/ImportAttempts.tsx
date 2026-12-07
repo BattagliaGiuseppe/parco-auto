@@ -1,6 +1,8 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {supabase} from "@/lib/supabaseClient";
+import ReconciliationApproval from "./ReconciliationApproval";
+import {useLanguage} from "@/components/providers/LanguageProvider";
 
 type Attempt={id:string;bridge_id:string;source_sha256:string;external_batch_id:string;session_started_at:string;outcome:string;reason_code:string;session_id:string|null;recorded_at:string;review_snapshot:unknown};
 const labels:Record<string,string>={imported:"Importato",duplicate:"Duplicato",review:"Da verificare",blocked:"Bloccato"};
@@ -29,11 +31,19 @@ function ReviewPreview({value}:{value:unknown}){
       <div className="font-bold">Differenza teorica: {hours(c.theoretical_delta_hours)} h</div>
     </div>;
    })}
-   <p className="text-amber-700 dark:text-amber-300">Fotografia del tentativo, non dati aggiornati in tempo reale. Nessuna rettifica applicabile: attribuzione originale dei componenti non verificata.</p>
+   <p className="text-amber-700 dark:text-amber-300">Fotografia del tentativo, non dati aggiornati in tempo reale. La rettifica richiede verifica del server e autorizzazione esplicita.</p>
   </div>
  </details>;
 }
-export default function ImportAttempts({teamId}:{teamId:string}){
+function singleCandidate(value:unknown):string|null {
+ if(!value||typeof value!=="object")return null;
+ const v=value as Record<string,unknown>;
+ if(v.schema!=="manual_review_snapshot_v1"||v.can_apply!==false||v.candidate_limit_exceeded!==false||!Array.isArray(v.candidates)||v.candidates.length!==1)return null;
+ const c=v.candidates[0];return c&&typeof c.turn_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.turn_id)?c.turn_id:null;
+}
+export default function ImportAttempts({teamId,canAuthorizeReconciliation=false}:{teamId:string;canAuthorizeReconciliation?:boolean}){
+ const {language}=useLanguage();
+ const [selected,setSelected]=useState<string|null>(null);
  const [snapshot,setSnapshot]=useState<{teamId:string;rows:Attempt[]}|null>(null);
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState(false);
@@ -58,7 +68,7 @@ export default function ImportAttempts({teamId}:{teamId:string}){
   {error&&<p role="alert" className="mt-3 text-xs text-amber-700 dark:text-amber-300">Storico non disponibile o non aggiornato. Verificare attivazione del registro e permessi. I dati eventualmente presenti sono dell'ultimo caricamento riuscito.</p>}
   <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(labels).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(filter===key?"all":key)} className="rounded-lg border border-neutral-200 p-2 text-left text-xs dark:border-neutral-700"><span className="block text-neutral-500">{label}</span><b className="text-lg">{ready?rows.filter(r=>r.outcome===key).length:"—"}</b></button>)}</div>
   <div className="mb-3 flex flex-wrap gap-2"><label className="flex-1 text-xs">Cerca identificativo o motivo<input value={search} onChange={e=>setSearch(e.target.value)} className="mt-1 block w-full rounded border border-neutral-300 bg-transparent p-2 dark:border-neutral-700"/></label><label className="text-xs">Esito<select value={filter} onChange={e=>setFilter(e.target.value)} className="mt-1 block rounded border border-neutral-300 bg-transparent p-2 dark:border-neutral-700"><option value="all">Tutti</option>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label></div>
-  {loading&&!ready?<p className="text-xs text-neutral-500">Caricamento…</p>:!ready?<p className="text-xs text-neutral-500">Nessun dato verificato.</p>:visible.length===0?<p className="text-xs text-neutral-500">Nessun tentativo corrispondente.</p>:<div className="overflow-x-auto"><table className="min-w-full text-left text-xs"><thead className="text-neutral-500"><tr><th className="p-2">Tentativo</th><th className="p-2">Sessione</th><th className="p-2">Esito / indicazione</th></tr></thead><tbody>{visible.map(r=><tr key={r.id} className="border-t border-neutral-200 dark:border-neutral-800"><td className="p-2">{fmt(r.recorded_at)}<details><summary>Identificativi</summary><div className="max-w-[250px] break-all">Bridge: {r.bridge_id}<br/>File: {r.source_sha256}<br/>Batch: {r.external_batch_id}</div></details></td><td className="p-2">{fmt(r.session_started_at)}{r.session_id&&<div className="max-w-[200px] break-all text-neutral-500">{r.session_id}</div>}</td><td className="p-2"><b>{labels[r.outcome]||"Esito sconosciuto"}</b><div>{reasons[r.reason_code]||r.reason_code}</div>{r.reason_code==="manual_turn_review"&&<ReviewPreview value={r.review_snapshot}/>}</td></tr>)}</tbody></table></div>}
-  <p className="mt-3 text-xs text-neutral-500">Registro cronologico, non coda di anomalie ancora aperte. Non include rifiuti prima dell'autenticazione, errori di rete o controlli locali del Bridge. Nessuna modifica alle sessioni da questa schermata.</p>
+  {loading&&!ready?<p className="text-xs text-neutral-500">Caricamento…</p>:!ready?<p className="text-xs text-neutral-500">Nessun dato verificato.</p>:visible.length===0?<p className="text-xs text-neutral-500">Nessun tentativo corrispondente.</p>:<div className="overflow-x-auto"><table className="min-w-full text-left text-xs"><thead className="text-neutral-500"><tr><th className="p-2">Tentativo</th><th className="p-2">Sessione</th><th className="p-2">Esito / indicazione</th></tr></thead><tbody>{visible.map(r=><tr key={r.id} className="border-t border-neutral-200 dark:border-neutral-800"><td className="p-2">{fmt(r.recorded_at)}<details><summary>Identificativi</summary><div className="max-w-[250px] break-all">Bridge: {r.bridge_id}<br/>File: {r.source_sha256}<br/>Batch: {r.external_batch_id}</div></details></td><td className="p-2">{fmt(r.session_started_at)}{r.session_id&&<div className="max-w-[200px] break-all text-neutral-500">{r.session_id}</div>}</td><td className="p-2"><b>{labels[r.outcome]||"Esito sconosciuto"}</b><div>{reasons[r.reason_code]||r.reason_code}</div>{r.reason_code==="manual_turn_review"&&<><ReviewPreview value={r.review_snapshot}/>{singleCandidate(r.review_snapshot)&&<><button type="button" disabled={loading||error} onClick={()=>setSelected(selected===r.id?null:r.id)} className="mt-2 rounded border px-2 py-1 font-semibold disabled:opacity-40">{selected===r.id?(language==="it"?"Chiudi":"Close"):(language==="it"?"Gestisci riconciliazione":"Manage reconciliation")}</button>{selected===r.id&&!loading&&!error&&<ReconciliationApproval key={r.id} teamId={teamId} attemptId={r.id} turnId={singleCandidate(r.review_snapshot)!} canAuthorize={canAuthorizeReconciliation}/>}</>}</>}</td></tr>)}</tbody></table></div>}
+  <p className="mt-3 text-xs text-neutral-500">Registro cronologico, non coda di anomalie ancora aperte. Non include rifiuti prima dell'autenticazione, errori di rete o controlli locali del Bridge. L'autorizzazione registra una decisione; soltanto un successivo tentativo valido del Bridge può rettificare le ore.</p>
  </section>;
 }
