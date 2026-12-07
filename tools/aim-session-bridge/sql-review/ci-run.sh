@@ -43,3 +43,16 @@ psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-accounting.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-reversal.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-edit-delete.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-aim-reconciliation.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$root/ci-manual-aim-concurrency.sql"
+psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_race_manual()" >"$tmp/manual" &
+manual=$!
+psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_race_bridge()" >"$tmp/bridge" &
+bridge=$!
+wait "$manual"
+wait "$bridge"
+outcome="$(cat "$tmp/manual" "$tmp/bridge" | sort | tr '\n' ' ')"
+case "$outcome" in
+  'bridge_applied manual_blocked '|'bridge_blocked manual_applied ') ;;
+  *) echo "Unexpected race result: $outcome"; exit 1 ;;
+esac
+psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_assert_manual_race()"
