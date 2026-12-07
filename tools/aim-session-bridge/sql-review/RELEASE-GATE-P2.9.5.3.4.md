@@ -15,3 +15,23 @@ Test with original XRZ in an empty watched folder; no XRK should be generated in
 
 ## Existing observations
 Magione: XRZ and XRK had different raw hashes, equal session start/driver/logger/profile, both needs_mapping. Live read-only inspection found no session in the target team at that start time (+/-2s). Do not assign arbitrary cars. Existing team-wide lookup by external_batch_id lacks a team-wide unique index; candidate adds team-scoped transaction serialization and flags possible legacy duplicates. It needs real concurrent database tests before release.
+
+## Reconciliation gate (F3.3/F3.4)
+Candidate SQL order for an isolated staging copy, after checking deployed definitions:
+1. dedup candidate
+2. historical hours candidate
+3. attempt journal candidate (renames the dedup RPC and wraps its core)
+4. hours preview candidate
+5. manual ledger, manual reversal, manual accounting candidates
+6. reconciliation intent, reconciliation apply, reconciliation ingest candidates (replaces the private journal core)
+7. mapping guard candidate, after validating against the actual resolver.
+
+The disposable CI runner now executes the full reconciliation workflow and two independent competing manual/Bridge connections. Code at d12e44053544fe2d479afdbad9e9d02ddeb4c200 passed all four Actions jobs, including initial approval/reversal/rollback. Code at b15f19d8f0b69dc186fe745c681044482b0fa53a passed SQL concurrency and both worker jobs; web/Vercel checks had not yet concluded at the time of this note. Do not equate fixture coverage with production readiness.
+
+Before release:
+- Confirm all checks on the final candidate SHA and exercise the approval UI with an owner, read-only user, single-permission user and another team. Check unavailable/expired/pending/applied states, error handling, mobile layout and actual IT/EN strings.
+- Verify staging with production-equivalent constraints, functions, grants and triggers; do not copy credentials or real data into fixtures. Read-only schema checks confirmed the referenced bridge-key, bridge, permission, event-session and turn-metrics columns exist. Existing live turn triggers include default-driver assignment before conversion and hours sync after mutation; connected sessions also have hybrid overlap protection. These are not reproduced completely by the minimal CI fixture. A null original driver may be filled by the default-driver trigger; confirm intended behavior and preserve original receipt.
+- Add a deterministic two-order concurrency test with controlled lock acquisition, concurrent approved retries, a manual edit while an approval is pending, and stale counter/maintenance changes. Exact reversal is conservative: later counter changes or missing original evidence must remain blocked.
+- Check candidate private RPC grants, approval expiry and renewal, stale attempts, cross-team isolation and single-consumption receipts under actual JWT/RLS. Existing live internal hour/reconcile RPCs were checked: anon/authenticated do not have direct EXECUTE grants.
+- Verify event/session/turn linkage including existing event_sessions, preservation of metric fields, and reconciliation after manual edits. Ensure unauthorized origin/link changes cannot bypass accounting.
+- Establish staging deployment and migration/rollback plan, then complete integrated Windows heartbeat, upgrade, retry and real XRZ/XRK import tests. Never run this candidate SQL directly against production. The old Magione files remain untouched; no demonstration records should be deleted until explicitly planned and backed up.
