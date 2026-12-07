@@ -241,3 +241,52 @@ begin
  or public.has_team_permission(a,'events.view') is distinct from public.manual_aim_actor_permission(a,auth.uid(),'events.view') then raise exception 'Reader permission parity failed';end if;
 end $$;
 select 'PASS selected production function parity, actual ordinary reconciliation, default driver, overlap and permission parity' as result;
+
+-- Test direct client grants in the fixture (production uses its own RLS).
+grant select,insert,update,delete on public.event_car_turns to authenticated;
+select set_config('ci.actor','00000000-0000-0000-0000-000000000701',false);
+select set_config('ci.projection_id',(select event_car_turn_id::text from public.connected_sessions where started_at='2026-06-24 10:00:00+00' and source='external_logger' limit 1),false);
+set role authenticated;
+do $$
+declare t public.event_car_turns%rowtype;
+begin
+ select * into t from public.event_car_turns where id=current_setting('ci.projection_id')::uuid;
+ if t.id is null then raise exception 'Missing actual automatic turn for role test';end if;
+ begin
+  insert into public.event_car_turns(id,team_id,event_car_id,hours_source,minutes,recorded_at,connected_session_id)
+   values(gen_random_uuid(),t.team_id,t.event_car_id,'connected',t.minutes,t.recorded_at,t.connected_session_id);
+  raise exception 'Browser fabricated official turn';
+ exception when insufficient_privilege then
+  if sqlerrm not like 'Manual ledger review: creazione turno automatico%' then raise;end if;
+ end;
+ begin
+  update public.event_car_turns set connected_session_id=null where id=t.id;
+  raise exception 'Browser removed official link';
+ exception when insufficient_privilege then
+  if sqlerrm not like 'Manual ledger review: collegamento automatico%' then raise;end if;
+ end;
+ begin
+  delete from public.event_car_turns where id=t.id;
+  raise exception 'Browser deleted official turn';
+ exception when insufficient_privilege then
+  if sqlerrm not like 'Manual ledger review: cancellazione turno automatico%' then raise;end if;
+ end;
+ update public.event_car_turns set notes='authenticated annotation' where id=t.id;
+ if not exists(select 1 from public.event_car_turns where id=t.id and notes='authenticated annotation') then raise exception 'Permitted notes update failed';end if;
+end $$;
+reset role;
+-- Anonymous Bridge transport can still call the trusted definer RPC, which
+-- creates official turns through the actual baseline reconciliation function.
+set role anon;
+select set_config('ci.actor','',false);
+do $$
+declare t timestamptz:='2026-06-25 10:00:00+00';h text:=repeat('d1',32);r jsonb;
+begin
+ r:=public.ingest_connected_session_from_bridge('fixture-team1-bridge-A-key',public.ci_identity(t,h),'aim-xrk:'||h,
+ public.ci_payload(t,h,h)||jsonb_build_object('track_name','Parity test circuit'));
+ if r->>'duplicate' is distinct from 'false' or r->>'reconciliation_status' is distinct from 'reconciled'
+ then raise exception 'Trusted anonymous transport failed: %',r;end if;
+end $$;
+reset role;
+revoke select,insert,update,delete on public.event_car_turns from authenticated;
+select 'PASS client projection write guard and trusted Bridge transport' as result;
