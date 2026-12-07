@@ -95,3 +95,34 @@ begin
  then raise exception 'Stale approval replayed after matching minutes restored: %',r;end if;
 end $$;
 select 'PASS protected official turns, annotations, forged links, zero-minute bypass, stale approvals' as result;
+
+-- Production has this partial unique index. Reproduce it in CI.
+create unique index ci_event_car_turns_connected_session_uidx
+ on public.event_car_turns(connected_session_id) where connected_session_id is not null;
+do $$
+declare
+ a uuid:='00000000-0000-0000-0000-000000000001';
+ car uuid:='00000000-0000-0000-0000-000000000101';
+ e uuid:='00000000-0000-0000-0000-000000000851';
+ ec uuid:='00000000-0000-0000-0000-000000000852';
+ tr uuid:='00000000-0000-0000-0000-000000000853';
+ t timestamptz:='2026-06-22 10:00:00+00';
+ h text:=repeat('c',64); r jsonb; s uuid; baseline numeric;
+begin
+ insert into public.events(id,team_id,date,end_date) values(e,a,'2026-06-22','2026-06-22');
+ insert into public.event_cars values(ec,a,e,car);
+ -- Ordinary official ingestion still works without manual approval.
+ -- The CI resolver stub does not create its turn; exercise the exact insert
+ -- the real reconciliation function would perform, with real session identity.
+ r:=public.ingest_connected_session_from_bridge('fixture-team1-bridge-A-key',public.ci_identity(t,h),'aim-xrk:'||h,public.ci_payload(t,h,h));
+ if r->>'duplicate' is distinct from 'false' then raise exception 'Ordinary import regression: %',r;end if;
+ s:=(r->>'session_id')::uuid;
+ select hours into baseline from public.cars where id=car;
+ insert into public.event_car_turns(id,team_id,event_car_id,hours_source,minutes,recorded_at,connected_session_id,laps)
+ values(tr,a,ec,'connected',5,t,s,1);
+ update public.connected_sessions set event_car_turn_id=tr where id=s;
+ if (select hours from public.cars where id=car) is distinct from baseline
+ or exists(select 1 from public.manual_turn_hour_movements where turn_id=tr)
+ then raise exception 'Ordinary automatic turn counted twice';end if;
+end $$;
+select 'PASS ordinary official turn insertion without double hours' as result;
