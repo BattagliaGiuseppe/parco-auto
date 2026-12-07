@@ -57,3 +57,12 @@ case "$outcome" in
   *) echo "Unexpected race result: $outcome"; exit 1 ;;
 esac
 psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_assert_manual_race()"
+psql -X -v ON_ERROR_STOP=1 -f "$root/ci-approved-aim-concurrency.sql"
+call_ingest fixture-team1-bridge-A-key 9 9 '2026-06-21 10:00:00+00' >"$tmp/approved-a" &
+approved_a=$!
+call_ingest fixture-team1-bridge-B-key 9 9 '2026-06-21 10:00:00+00' >"$tmp/approved-b" &
+approved_b=$!
+wait "$approved_a"
+wait "$approved_b"
+test "$(cat "$tmp/approved-a" "$tmp/approved-b" | grep -E '^(true|false)$' | sort | tr '\n' ' ')" = "false true "
+psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_assert_approved_race()"
