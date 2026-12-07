@@ -134,3 +134,36 @@ begin
 end;
 $$;
 revoke all on function public.trg_sync_turn_hours_to_assets() from public,anon,authenticated;
+
+-- Separate SECURITY INVOKER guard: direct browser mutations cannot create or
+-- relink official turn projections, even if an existing session happens to
+-- match the submitted duration. Trusted definer reconciliation still works.
+create function public.guard_connected_turn_client_write()
+returns trigger language plpgsql security invoker set search_path=pg_catalog,public
+as $guard$
+begin
+ if current_user in ('anon','authenticated') then
+  if tg_op='INSERT' then
+   if coalesce(new.hours_source,'turn')='connected' or new.connected_session_id is not null then
+    raise exception 'Manual ledger review: creazione turno automatico riservata al server' using errcode='42501';
+   end if;
+  elsif tg_op='UPDATE' then
+   if (old.connected_session_id is distinct from new.connected_session_id
+       or old.hours_source is distinct from new.hours_source)
+    and (old.connected_session_id is not null or new.connected_session_id is not null
+      or coalesce(old.hours_source,'turn')='connected' or coalesce(new.hours_source,'turn')='connected') then
+    raise exception 'Manual ledger review: collegamento automatico riservato al server' using errcode='42501';
+   end if;
+  elsif tg_op='DELETE' then
+   if old.connected_session_id is not null or coalesce(old.hours_source,'turn')='connected' then
+    raise exception 'Manual ledger review: cancellazione turno automatico non consentita' using errcode='42501';
+   end if;
+  end if;
+ end if;
+ if tg_op='DELETE' then return old;end if;
+ return new;
+end;
+$guard$;
+revoke all on function public.guard_connected_turn_client_write() from public,anon,authenticated,service_role;
+create trigger trg_guard_connected_turn_client_write before insert or update or delete
+ on public.event_car_turns for each row execute function public.guard_connected_turn_client_write();
