@@ -33,6 +33,23 @@ jobs:
       - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
       - run: node tools/aim-session-bridge/tests/import-outcome.test.mjs
       - run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; const r=buildAimBridgePackage(); if(r.version!=='p2.9.5.3.4'||!r.upgrade_from.includes('p2.9.5.3.3'))process.exit(1);"
+      - name: Export candidate ZIP
+        if: runner.os == 'Windows'
+        run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; buildAimBridgePackage(process.cwd(),'candidate-artifacts');"
+      - name: Test Windows upgrade and local data preservation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = (Resolve-Path 'candidate-artifacts/MM_AiM_Bridge_P2.9.5.3.4.zip').Path
+          & ./tools/aim-session-bridge/tests/ci-upgrade-windows.ps1 -Archive $archive
+      - name: Retain Windows candidate package (not a production release)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MM-AiM-Bridge-P2.9.5.3.4-candidate
+          path: candidate-artifacts/
+          if-no-files-found: error
+          retention-days: 14
   web-build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
