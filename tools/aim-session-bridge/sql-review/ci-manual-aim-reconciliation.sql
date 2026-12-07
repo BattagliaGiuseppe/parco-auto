@@ -62,8 +62,37 @@ begin
   raise exception 'Unexpected authorization';
  exception when insufficient_privilege then null;
  end;
+ -- Team membership in a different team must not authorize this turn.
+ insert into public.team_users(id,team_id,auth_user_id,role,is_active) values
+ (gen_random_uuid(),'00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000799','owner',true);
+ begin
+  perform public.authorize_manual_aim_reconciliation(j,tr,'other team');
+  raise exception 'Cross-team approval accepted';
+ exception when insufficient_privilege then null;
+ end;
+ -- A user with devices.edit alone must not replace event hours.
+ insert into public.team_users(id,team_id,auth_user_id,role,is_active) values
+ (gen_random_uuid(),a,'00000000-0000-0000-0000-000000000799','ci_device_only',true);
+ insert into public.role_permissions values('ci_device_only','devices.edit');
+ begin
+  perform public.authorize_manual_aim_reconciliation(j,tr,'single permission');
+  raise exception 'Single-permission approval accepted';
+ exception when insufficient_privilege then null;
+ end;
  perform set_config('ci.actor',actor::text,true);
  i:=public.authorize_manual_aim_reconciliation(j,tr,'same session verified');
+ -- A second approval for the same operation must be rejected.
+ begin
+  perform public.authorize_manual_aim_reconciliation(j,tr,'competing approval');
+  raise exception 'Competing approval accepted';
+ exception when raise_exception then
+  if sqlerrm not like 'Reconciliation review: autorizzazione già presente%' then raise;end if;
+ end;
+ -- Explicit expiry cannot be bypassed by retrying the original file.
+ update public.manual_aim_reconciliation_intents set created_at=clock_timestamp()-interval '25 hours' where id=i;
+ r:=public.ingest_connected_session_from_bridge('fixture-team1-bridge-A-key',public.ci_identity(t,h),'aim-xrk:'||h,public.ci_payload(t,h,h));
+ if r->>'reason_code' is distinct from 'manual_turn_review' or (select count(*) from public.connected_sessions)<>n then raise exception 'Expired approval accepted: %',r;end if;
+ i:=public.authorize_manual_aim_reconciliation(j,tr,'renewed after expiry');
  if (select hours from public.cars where id=car) is distinct from before_car+0.5 then raise exception 'Authorization changed hours';end if;
  -- Force failure in historical attribution after reversal. The reversal itself
  -- checks maintenance against recording time; this date is before that time.
@@ -98,4 +127,4 @@ begin
  or has_function_privilege('anon','public.authorize_manual_aim_reconciliation(uuid,uuid,text)','execute')
  or has_table_privilege('authenticated','public.manual_aim_reconciliation_receipts','insert') then raise exception 'Reconciliation privileges too broad';end if;
 end $$;
-select 'PASS approved reconciliation, rollback, revoked actor, preservation, duplicate and private privileges' as result;
+select 'PASS approved reconciliation, rollback, permission boundaries, expiry and renewal, preservation, duplicate and private privileges' as result;
