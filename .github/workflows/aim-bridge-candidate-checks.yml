@@ -1,0 +1,113 @@
+name: AiM Bridge candidate checks
+on:
+  push:
+    branches: [p2.9.5.3.4-bridge-resilience]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: node --check tools/aim-session-bridge/src.mjs
+      - run: node --check tools/aim-session-bridge/lib/aim-parse-worker.mjs
+      - run: node --check tools/aim-session-bridge/lib/aim-official-dll-provider.mjs
+      - run: node --check tools/aim-session-bridge/tests/offline-pair.mjs
+      - name: Validate Windows offline launcher syntax
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/aim-session-bridge/windows/Test-AiM-PairOffline.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/aim-session-bridge/windows/Test-AiM-WatcherOffline.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+      - run: node tools/aim-session-bridge/tests/aim-parse-worker.test.mjs
+      - name: Test real PowerShell child process policy inheritance
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command 'node tools/aim-session-bridge/tests/ci-worker-native-policy.mjs; exit $LASTEXITCODE'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - run: node tools/aim-session-bridge/tests/ci-watch-heartbeat.mjs
+      - run: node tools/aim-session-bridge/tests/ci-offline-watch-pair.mjs
+      - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
+      - run: node tools/aim-session-bridge/tests/import-outcome.test.mjs
+      - run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; const r=buildAimBridgePackage(); if(r.version!=='p2.9.5.3.4'||!r.upgrade_from.includes('p2.9.5.3.3'))process.exit(1);"
+      - name: Export candidate ZIP
+        if: runner.os == 'Windows'
+        run: node --input-type=module -e "import {buildAimBridgePackage} from './scripts/build-aim-bridge-package.mjs'; buildAimBridgePackage(process.cwd(),'candidate-artifacts');"
+      - name: Test Windows upgrade and local data preservation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = (Resolve-Path 'candidate-artifacts/MM_AiM_Bridge_P2.9.5.3.4.zip').Path
+          & ./tools/aim-session-bridge/tests/ci-upgrade-windows.ps1 -Archive $archive
+      - name: Retain Windows candidate package (not a production release)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MM-AiM-Bridge-P2.9.5.3.4-candidate
+          path: candidate-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+  web-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: npm ci
+      - name: Test reconciliation UI in isolated DOM
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mm-ui-test" --no-save --package-lock=false --ignore-scripts jsdom@26.1.0
+          node tools/aim-session-bridge/tests/ci-reconciliation-ui.cjs
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_SUPABASE_URL: 'https://example.invalid'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-build-only-not-a-real-key'
+  sql-concurrency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: aim_bridge_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aim_bridge_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: '127.0.0.1'
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: disposable-ci-only
+      PGDATABASE: aim_bridge_ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: psql --version
+      - run: bash tools/aim-session-bridge/sql-review/ci-run.sh
+      - run: bash tools/aim-session-bridge/sql-review/ci-install-transaction.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Test actual local Supabase Auth and Data API
+        run: bash tools/aim-session-bridge/sql-review/ci-supabase-local.sh

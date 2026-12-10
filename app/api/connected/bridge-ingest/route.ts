@@ -166,13 +166,40 @@ export async function POST(request: NextRequest) {
     const message = typeof data === "object" && data && "message" in data
       ? String((data as { message?: unknown }).message || "Ingest bridge rifiutato")
       : "Ingest bridge rifiutato";
-    const status = /bridge key|credenziale bridge|bridge non/i.test(message)
-      ? 401
-      : /routing|mapping|conflict|vettur|logger/i.test(message)
-        ? 409
-        : 400;
-    return NextResponse.json({ error: message, contract: "connected_bridge_official_ingest" }, { status });
+    const dbCode = typeof data === "object" && data && "code" in data ? String(data.code) : "";
+    let status = 400;
+    let reasonCode = "unclassified_ingest_error";
+    if (response.status >= 500 || response.status === 429 || /^(08|40|53|57)/.test(dbCode)) {
+      status = 503;
+      reasonCode = "server_temporarily_unavailable";
+    } else if (/bridge key|credenziale bridge|bridge non/i.test(message)) {
+      status = 401;
+      reasonCode = "bridge_authorization_required";
+    } else if (message.startsWith("Manual turn review:")) {
+      status = 409;
+      reasonCode = "manual_turn_review";
+    } else if (message.startsWith("Historical hours review:")) {
+      status = 409;
+      reasonCode = "historical_hours_review";
+    } else if (message.startsWith("Routing conflict:")) {
+      status = 409;
+      reasonCode = "duplicate_conflict";
+    } else if (/routing|mapping|conflict|vettur|logger/i.test(message)) {
+      status = 409;
+      reasonCode = "routing_review";
+    } else if (message === "Identità canonica AiM non valida") {
+      reasonCode = "canonical_invalid";
+    }
+    return NextResponse.json({ error: message, reason_code: reasonCode, contract: "connected_bridge_official_ingest" }, { status });
   }
 
+  // The journal wrapper commits known rejections as data, not SQL exceptions.
+  if (data && typeof data === "object" && "import_rejected" in data && data.import_rejected === true) {
+    const rejected = data as { reason_code?: unknown; error?: unknown };
+    const reason = String(rejected.reason_code || "");
+    const review = ["historical_hours_review", "duplicate_conflict", "routing_review", "manual_turn_review"].includes(reason);
+    const blocked = ["canonical_invalid", "payload_invalid"].includes(reason);
+    return NextResponse.json({ error: String(rejected.error || "Importazione rifiutata"), reason_code: reason, contract: "connected_bridge_official_ingest" }, { status: review ? 409 : blocked ? 400 : 503, headers: { "Cache-Control": "no-store" } });
+  }
   return NextResponse.json(data, { status: 200, headers: { "Cache-Control": "no-store" } });
 }

@@ -1,12 +1,12 @@
-import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, writeFileSync, statSync, readdirSync, mkdirSync, renameSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseAimSession } from "./lib/aim-parser.mjs";
+import { parseAimIsolated } from "./lib/aim-parse-worker.mjs";
+import { classifyImportOutcome } from "./lib/import-outcome.mjs";
 import { officialAimDllAvailable } from "./lib/aim-official-dll-provider.mjs";
 import { AIM_PRODUCTION_POLICY_ID, attachAimProductionImportPolicy } from "./lib/production-import-policy.mjs";
 
-const BRIDGE_VERSION = "p2.9.5.3.3";
+const BRIDGE_VERSION = "p2.9.5.3.4";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const processStartedAt = new Date().toISOString();
 
@@ -202,10 +202,6 @@ function listAimFiles(folder) {
   return out;
 }
 
-function sha256(buffer) {
-  return createHash("sha256").update(buffer).digest("hex");
-}
-
 function fileSignature(filePath) {
   const st = statSync(filePath);
   return { stat: st, signature: `${st.size}:${st.mtimeMs}` };
@@ -292,7 +288,7 @@ function buildRoutingIdentity(parsed, hash, filePath) {
   return identity;
 }
 
-async function postJson(path, headers, body, signal) {
+async function postJson(path, headers, body, signal = AbortSignal.timeout(60000)) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
@@ -383,20 +379,30 @@ async function upload(filePath, state) {
     }
   }
 
-  const buffer = readFileSync(filePath);
-  const hash = sha256(buffer);
-  const externalBatchId = `aim-xrk:${hash}`;
-  if (previous.hash === hash && previous.status === "uploaded") return { status: "skip", reason: "same_hash" };
-
   console.log(`\n[${new Date().toISOString()}] AiM session: ${filePath}`);
   updateStatus({ state: "processing", lastFile: filePath, lastError: null });
-
-  const parsed = parseAimSession(buffer, { fileName: filePath.split(/[\\/]/).pop(), fileStat, filePath, timingProvider, aimDllPath });
+  console.log("  Lettura AiM isolata: avvio worker (timeout 180s)");
+  const { parsed, hash, canonicalXrkSha256 } = await parseAimIsolated(filePath, {
+    fileStat, timingProvider, aimDllPath, watchFolders: config.watchFolders || [],
+  });
+  if (fileSignature(filePath).signature !== signature) {
+    throw new Error("File AiM modificato durante l'elaborazione; nuovo tentativo dopo stabilizzazione.");
+  }
+  console.log(`  Lettura AiM completata: hash XRK canonico=${canonicalXrkSha256 || "non disponibile"}`);
+  if (previous.hash === hash && previous.status === "uploaded") {
+    updateStatus({ state: "idle" });
+    return { status: "skip", reason: "same_hash" };
+  }
+  if (!dryRun && !canonicalXrkSha256) {
+    throw new Error("Hash XRK canonico non disponibile: importazione XRZ sospesa per sicurezza.");
+  }
+  const externalBatchId = `aim-xrk:${canonicalXrkSha256 || hash}`;
   const audited = attachAimProductionImportPolicy({
     ...parsed.payload,
     metadata: {
       ...(parsed.payload?.metadata || {}),
       source_file_sha256: hash,
+      canonical_xrk_sha256: canonicalXrkSha256,
       source_file_size_bytes: fileStat.size,
       bridge_version: BRIDGE_VERSION,
     },
@@ -462,6 +468,7 @@ async function upload(filePath, state) {
   }
 
   const identity = buildRoutingIdentity(parsed, hash, filePath);
+  console.log("  Routing server: avvio");
   const resolved = await postJson(
     "/api/connected/bridge-resolve",
     { "x-bridge-key": String(bridgeKey) },
@@ -477,6 +484,7 @@ async function upload(filePath, state) {
     return markRoutingDecision(filePath, state, { signature, hash, route, identity });
   }
 
+  console.log("  Official Ingest: avvio");
   const ingested = await postJson(
     "/api/connected/bridge-ingest",
     {
@@ -486,9 +494,23 @@ async function upload(filePath, state) {
     { external_batch_id: externalBatchId, identity, payload: parsed.payload },
   );
   const result = ingested.data;
-  if (!ingested.response.ok) {
-    const authHint = [401, 403].includes(ingested.response.status) ? " Verifica la Bridge Key/configurazione del bridge." : "";
-    throw new Error(`Bridge Official Ingest ${ingested.response.status}: ${JSON.stringify(result)}.${authHint}`);
+  const outcome = classifyImportOutcome(ingested.response.status, result);
+  if (outcome.kind === "review") {
+    const pending = markRoutingDecision(filePath, state, {
+      signature, hash, identity,
+      route: { ...route, status: "conflict", safe_to_ingest: false,
+        reason_code: outcome.reason, message: String(result?.error || outcome.reason).slice(0, 500) },
+    });
+    state.files[filePath].canonicalXrkSha256 = canonicalXrkSha256;
+    state.files[filePath].nextRoutingRetryAt = new Date(Date.now() + Math.max(routingRetryMs, 300000)).toISOString();
+    return pending;
+  }
+  if (outcome.kind === "blocked") {
+    return markStaticBlocked(filePath, state, { signature, hash, status: "policy_blocked",
+      reason: outcome.reason, detail: String(result?.error || outcome.reason).slice(0, 500), productionPolicy });
+  }
+  if (outcome.kind !== "uploaded") {
+    throw new Error(`Bridge Official Ingest ${ingested.response.status}: ${outcome.reason}`);
   }
 
   state.files[filePath] = {
@@ -496,6 +518,7 @@ async function upload(filePath, state) {
     stableSince: previous.stableSince || now,
     hash,
     status: "uploaded",
+    canonicalXrkSha256,
     externalBatchId,
     uploadedAt: new Date().toISOString(),
     errorAttempts: 0,

@@ -15,7 +15,7 @@ New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
 
 $created = $false
 $mutex = New-Object System.Threading.Mutex($false, "Local\MotorsportManagementAiMBridge", [ref]$created)
-if (-not $created) { exit 0 }
+if (-not $created) { $mutex.Dispose(); exit 0 }
 
 function Rotate-Log {
   if ((Test-Path -LiteralPath $logPath) -and ((Get-Item -LiteralPath $logPath).Length -gt 5MB)) {
@@ -58,5 +58,5 @@ catch {
 }
 finally {
   $env:MM_BRIDGE_KEY = $null
-  if ($null -ne $mutex) { $mutex.ReleaseMutex(); $mutex.Dispose() }
+  if ($null -ne $mutex) { $mutex.Dispose() }
 }
