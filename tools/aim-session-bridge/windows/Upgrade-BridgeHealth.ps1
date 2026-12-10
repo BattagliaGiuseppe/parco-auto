@@ -5,7 +5,7 @@ $root = Join-Path $env:LOCALAPPDATA "MotorsportManagement\AiMBridge"
 $app = Join-Path $root "app"
 $data = Join-Path $root "data"
 $node = Join-Path $root "runtime\node.exe"
-$files = @("src.mjs", "config.example.json", "windows\Status-AiM-Bridge.ps1", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")
+$files = @("src.mjs", "config.example.json", "windows\Status-AiM-Bridge.ps1", "windows\Stop-AiM-Bridge.ps1", "windows\Run-AiM-Bridge.ps1", "lib\aim-parse-worker.mjs", "lib\aim-official-dll-provider.mjs", "lib\import-outcome.mjs")
 foreach ($required in @((Join-Path $app "src.mjs"), (Join-Path $app "windows\Stop-AiM-Bridge.ps1"), (Join-Path $data "config.json"), (Join-Path $data "bridge-key.dpapi"), $node)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Installazione Multi-Car non trovata o incompleta: $required" }
 }
@@ -37,17 +37,25 @@ foreach ($script in @("src.mjs", "lib\aim-parse-worker.mjs", "lib\aim-official-d
   & $node --check (Join-Path $sourceRoot $script)
   if ($LASTEXITCODE -ne 0) { throw "Controllo sintassi Node fallito: $script" }
 }
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app "windows\Stop-AiM-Bridge.ps1")
+# Use the validated candidate stop script, not the legacy PID-only script.
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $sourceRoot "windows\Stop-AiM-Bridge.ps1")
 if ($LASTEXITCODE -ne 0) { throw "Arresto Bridge fallito. Aggiornamento annullato." }
-Start-Sleep -Seconds 2
-$statusPath = Join-Path $data "status.json"
-if (Test-Path -LiteralPath $statusPath) {
-  $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
-  if ($status.PSObject.Properties['pid'] -and $status.pid) {
-    $proc = Get-Process -Id ([int]$status.pid) -ErrorAction SilentlyContinue
-    if ($proc -and $proc.ProcessName -match '^node$') { throw "Bridge ancora attivo. Arrestarlo prima di aggiornare." }
-  }
+# Hold the same singleton object as the launcher during replacement. The
+# existing launcher holds an object handle (not mutex ownership).
+$updateMutex = $null
+for ($i=0; $i -lt 40; $i++) {
+  $created = $false
+  $updateMutex = New-Object System.Threading.Mutex($false, "Local\MotorsportManagementAiMBridge", [ref]$created)
+  if ($created) { break }
+  $updateMutex.Dispose()
+  $updateMutex = $null
+  Start-Sleep -Milliseconds 250
 }
+if ($null -eq $updateMutex) { throw "Launcher ancora attivo. Aggiornamento annullato." }
+try {
+# Catch a new process started between the initial stop and singleton acquisition.
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $sourceRoot "windows\Stop-AiM-Bridge.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Verifica finale arresto fallita. Aggiornamento annullato." }
 $backup = Join-Path $root ("backup-health-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [guid]::NewGuid().ToString("N").Substring(0,8))
 New-Item -ItemType Directory -Path $backup -Force | Out-Null
 foreach ($file in $files) {
@@ -78,3 +86,5 @@ try {
 Write-Host "Upgrade P2.9.5.3.4 completato. Config, chiave DPAPI e dati invariati."
 Write-Host "Backup: $backup"
 Write-Host "Il Bridge resta fermo. Avviarlo dopo aver verificato il deploy web."
+
+} finally { $updateMutex.Dispose() }
