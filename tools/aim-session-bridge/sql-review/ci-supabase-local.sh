@@ -36,6 +36,7 @@ alter default privileges for role postgres in schema public revoke execute on fu
 SQL
 psql "$db" -X -v ON_ERROR_STOP=1 --single-transaction -f "$tmp/synthetic.sql" >"$tmp/restore.log"
 psql "$db" -X -v ON_ERROR_STOP=1 -f "$root/tools/aim-session-bridge/sql-review/ci-install-postflight.sql"
+psql "$db" -X -v ON_ERROR_STOP=1 --single-transaction -f "$root/tools/aim-session-bridge/sql-review/ci-local-resolver-parity.sql"
 psql "$db" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema';"
 cd "$root"
 # Run the actual application routes against only the disposable local API.
