@@ -52,6 +52,14 @@ setInterval(()=>{},1000);
   Assert ($LASTEXITCODE -ne 0) 'Corrupt package accepted'
   Assert ((Hash (Join-Path $app 'src.mjs')) -eq $oldHash) 'Corrupt update modified installation'
   [IO.File]::WriteAllBytes($source,$bytes)
+  # Exercise the packaged operator rehearsal before any fixture process starts.
+  $rehearsalReport = Join-Path $work 'offline-upgrade-report.json'
+  & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $package 'windows\Test-AiM-UpgradeOffline.ps1') -ReportPath $rehearsalReport
+  Assert ($LASTEXITCODE -eq 0) 'Offline upgrade rehearsal failed'
+  $rehearsal = Get-Content -LiteralPath $rehearsalReport -Raw | ConvertFrom-Json
+  Assert ($rehearsal.pass -eq $true -and @($rehearsal.checks.PSObject.Properties).Count -eq 12) 'Offline rehearsal report incomplete'
+  Assert ((Hash (Join-Path $app 'src.mjs')) -eq $oldHash) 'Rehearsal modified real fixture'
+  Write-Host 'PASS packaged offline upgrade rehearsal: actual updater, verified backup and code restore, original installation unchanged.'
   # Two exact matching processes are ambiguous and must block the upgrade.
   $installedNode = Join-Path $runtime 'node.exe'
   $args = ('"{0}" --config "{1}"' -f (Join-Path $app 'src.mjs'),(Join-Path $data 'config.json'))
