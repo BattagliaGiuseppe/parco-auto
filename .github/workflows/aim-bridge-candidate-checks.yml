@@ -101,3 +101,4 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: psql --version
       - run: bash tools/aim-session-bridge/sql-review/ci-run.sh
+      - run: bash tools/aim-session-bridge/sql-review/ci-install-transaction.sh
