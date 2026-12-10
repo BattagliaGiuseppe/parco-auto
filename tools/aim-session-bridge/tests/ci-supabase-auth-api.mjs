@@ -47,7 +47,7 @@ sql([
 const baseline=Number(sql("select hours from public.cars where id=:'car';",{car}));
 const identity=JSON.parse(sql("select public.ci_identity(:'when'::timestamptz,:'hash');",{when,hash}));
 const payload=JSON.parse(sql("select public.ci_payload(:'when'::timestamptz,:'hash',:'hash');",{when,hash}));
-const ingest={p_bridge_key:"fixture-team1-bridge-A-key",p_identity:identity,p_external_batch_id:"aim-xrk:"+hash,p_payload:payload};
+const ingest={p_bridge_key:"fixture-team1-bridge-A-key",p_identity:{...identity,vehicle_profile:"CI Stage Car"},p_external_batch_id:"aim-xrk:"+hash,p_payload:payload};
 const rpc=(name,body,token)=>req("/rest/v1/rpc/"+name,{method:"POST",body,token});
 const journal="/rest/v1/connected_bridge_import_attempts?select=id,reason_code&source_sha256=eq."+hash;
 const approvals="/rest/v1/manual_aim_reconciliation_intents?select=id,reason&turn_id=eq."+turn;
@@ -66,6 +66,36 @@ async function bridgePost(body,key=ingest.p_bridge_key){
  return {status:r.status,ok:r.ok,data:await r.json()};
 }
 if(web){
+ // Exercise the real baseline routing and heartbeat RPCs through Next HTTP.
+ const origin=new URL(web);assert.equal(origin.origin,"http://127.0.0.1:3100");
+ async function bridgeEndpoint(endpoint,body,key=ingest.p_bridge_key){
+  const r=await fetch(new URL("/api/connected/"+endpoint,origin),{method:"POST",
+   headers:{"Content-Type":"application/json","x-bridge-key":key},body:JSON.stringify(body)});
+  return {status:r.status,ok:r.ok,data:await r.json()};
+ }
+ const health={bridge_version:"p2.9.5.3.4",state:"processing",machine_name:"CI synthetic machine",aim_dll_present:true,timing_provider:"aim_official_dll",watch_folders_total:1,watch_folders_available:1};
+ const beat=ok(await bridgeEndpoint("bridge-heartbeat",health),"real heartbeat");assert.equal(beat.ok,true);
+ assert.equal(sql("select runtime_state from public.connected_bridges where id='00000000-0000-0000-0000-000000000501';"),"processing");
+ assert.equal(sql("select health_payload->>'aim_dll_present' from public.connected_bridges where id='00000000-0000-0000-0000-000000000501';"),"true");
+ assert.equal((await bridgeEndpoint("bridge-heartbeat",health,"invalid-synthetic-bridge-key")).status,401);
+ const routeBody={identity:ingest.p_identity};
+ const unmapped=ok(await bridgeEndpoint("bridge-resolve",routeBody),"unknown vehicle");
+ assert.equal(unmapped.status,"needs_mapping");assert.equal(unmapped.safe_to_ingest,false);
+ assert.equal(unmapped.reason_code,"vehicle_alias_unmapped");assert.equal(unmapped.resolved_device_id,"00000000-0000-0000-0000-000000000111");
+ const map={p_team_id:team,p_observation_id:unmapped.observation_id,p_car_id:car,p_device_id:unmapped.resolved_device_id,p_replace_conflicts:false};
+ const readerMap=await rpc("apply_connected_routing_mapping",map,reader.token);assert(!readerMap.ok,"reader mapping accepted");
+ const foreignMap=await rpc("apply_connected_routing_mapping",map,foreign.token);assert(!foreignMap.ok,"foreign mapping accepted");
+ const anonMap=await rpc("apply_connected_routing_mapping",map);assert(!anonMap.ok,"anonymous mapping accepted");
+ const mapped=ok(await rpc("apply_connected_routing_mapping",map,owner.token),"owner mapping");
+ assert.equal(mapped.safe_to_ingest,false);assert.equal(mapped.status,"mapping_configured_retry_required");
+ const resolved=ok(await bridgeEndpoint("bridge-resolve",routeBody),"resolver retry");
+ assert.equal(resolved.status,"resolved");assert.equal(resolved.safe_to_ingest,true);
+ assert.equal(resolved.resolved_car_id,car);assert.equal(resolved.resolved_device_id,map.p_device_id);assert.equal(resolved.observation_id,unmapped.observation_id);
+ const alreadyResolved=await rpc("apply_connected_routing_mapping",map,owner.token);assert(!alreadyResolved.ok,"resolved observation changed");
+ // A different authorized team cannot use the first team's vehicle alias.
+ const otherRoute=ok(await bridgeEndpoint("bridge-resolve",routeBody,"fixture-team2-bridge-A-key"),"other team route");
+ assert.equal(otherRoute.safe_to_ingest,false);assert.notEqual(otherRoute.resolved_car_id,car);
+ console.log("PASS exact baseline heartbeat, routing, authorized mapping, mandatory re-resolution and tenant isolation through Next HTTP");
  const missing=await bridgePost(ingest,"");
  assert.equal(missing.status,401);
  const bad=await bridgePost({...ingest,p_identity:{...identity,file_sha256:"not-a-hash"}});
