@@ -69,6 +69,10 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: npm ci
+      - name: Test reconciliation UI in isolated DOM
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mm-ui-test" --no-save --package-lock=false --ignore-scripts jsdom@26.1.0
+          node tools/aim-session-bridge/tests/ci-reconciliation-ui.cjs
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
