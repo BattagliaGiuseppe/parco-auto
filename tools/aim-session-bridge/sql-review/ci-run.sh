@@ -68,3 +68,4 @@ test "$(cat "$tmp/approved-a" "$tmp/approved-b" | grep -E '^(true|false)$' | sor
 psql -X -v ON_ERROR_STOP=1 -At -c "select public.ci_assert_approved_race()"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-reconciliation-rls.sql"
 psql -X -v ON_ERROR_STOP=1 -f "$root/ci-baseline-function-parity.sql"
+psql -X -v ON_ERROR_STOP=1 -f "$root/ci-mapping-guard.sql"
