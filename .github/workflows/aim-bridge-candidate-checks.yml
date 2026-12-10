@@ -32,6 +32,12 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/aim-session-bridge/windows/Test-AiM-WatcherOffline.ps1').Path, [ref]$tokens, [ref]$errors)
           if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
       - run: node tools/aim-session-bridge/tests/aim-parse-worker.test.mjs
+      - name: Test real PowerShell child process policy inheritance
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command 'node tools/aim-session-bridge/tests/ci-worker-native-policy.mjs; exit $LASTEXITCODE'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: node tools/aim-session-bridge/tests/ci-watch-heartbeat.mjs
       - run: node tools/aim-session-bridge/tests/ci-offline-watch-pair.mjs
       - run: node tools/aim-session-bridge/tests/production-import-policy.test.mjs
