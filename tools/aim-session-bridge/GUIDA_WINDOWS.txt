@@ -47,3 +47,17 @@ Il provider nativo ha timeout 120 secondi e il worker 180 secondi.
 Il contenuto XRK decompresso e' usato per l'identificativo batch canonico.
 Se il contenuto canonico non e' disponibile, il file XRZ non viene importato automaticamente.
 Non associare file storici a vetture non verificate.
+
+COLLAUDO CANDIDATO - SOLO OFFLINE
+Se lo ZIP proviene dagli artefatti GitHub Actions della PR candidata,
+NON eseguire INSTALL_WINDOWS.bat o UPDATE_WINDOWS.bat e non avviare
+il Bridge di produzione con tale pacchetto.
+Con P2.9.5.3.3 gia' installata, arrestare il Bridge dal menu Start,
+estrarre completamente lo ZIP verificato e avviare TEST_WATCHER_OFFLINE.bat.
+Il test legge le copie dei file XRZ/XRK Magione con la DLL ufficiale
+installata, usa un server HTTP simulato su 127.0.0.1 e non modifica
+la configurazione, la chiave DPAPI, lo storico o i file sorgente.
+Se i file Magione non sono disponibili, richiede i percorsi della coppia.
+Al termine inviare manualmente il report MM_AiM_Watcher_*.json dal Desktop.
+Il report contiene hash, tempi giro, esiti e contatori del server simulato;
+nessuna chiave di produzione. Non e' un test del database reale.
