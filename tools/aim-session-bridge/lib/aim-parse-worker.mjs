@@ -17,7 +17,9 @@ const isInside = (parent, child) => {
 
 // Parsing is local: do not inherit API credentials, arbitrary NODE_OPTIONS
 // or custom credential variables in the worker/native parser environment.
-const workerEnvKeys = new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP","TMPDIR","SYSTEMDRIVE","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432","COMMONPROGRAMFILES","COMMONPROGRAMFILES(X86)","USERPROFILE","LOCALAPPDATA","APPDATA","HOMEDRIVE","HOMEPATH","HOME","LANG","LC_ALL","LC_CTYPE","TZ","PSMODULEPATH"]);
+const workerEnvKeys = new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","TEMP","TMP","TMPDIR","SYSTEMDRIVE","PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432","COMMONPROGRAMFILES","COMMONPROGRAMFILES(X86)","USERPROFILE","LOCALAPPDATA","APPDATA","HOMEDRIVE","HOMEPATH","HOME","LANG","LC_ALL","LC_CTYPE","TZ","PSMODULEPATH","PSEXECUTIONPOLICYPREFERENCE"]);
+// Preserve the launcher-selected process-scoped PowerShell policy, including
+// restrictive policies. Never set or relax machine/user policy here.
 function parserEnvironment() {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => workerEnvKeys.has(key.toUpperCase())));
 }
