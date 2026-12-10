@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {randomUUID,createHash} from "node:crypto";
 import {setTimeout as delay} from "node:timers/promises";
+import {classifyImportOutcome} from "../lib/import-outcome.mjs";
 const status=JSON.parse(readFileSync(process.argv[2],"utf8"));
 const url=new URL(status.API_URL),db=new URL(status.DB_URL);
 for(const u of [url,db])assert(["127.0.0.1","localhost"].includes(u.hostname),"Local endpoints only");
@@ -55,8 +56,30 @@ for(let i=0;i<30;i++){
  const r=await req(journal,{token:owner.token});if(r.ok)break;
  if(i===29)throw Error("PostgREST schema unavailable HTTP "+r.status);await delay(1000);
 }
-const review=ok(await rpc("ingest_connected_session_from_bridge",ingest),"bridge review");
-assert.equal(review.reason_code,"manual_turn_review");
+const web=process.env.MM_CI_WEB_URL;
+async function bridgePost(body,key=ingest.p_bridge_key){
+ if(!web)return rpc("ingest_connected_session_from_bridge",body);
+ const u=new URL(web);assert.equal(u.origin,"http://127.0.0.1:3100");
+ const r=await fetch(new URL("/api/connected/bridge-ingest",u),{method:"POST",
+ headers:{"Content-Type":"application/json","x-bridge-key":key,"x-logger-adapter":"aim_race_studio_v1"},
+ body:JSON.stringify({identity:body.p_identity,external_batch_id:body.p_external_batch_id,payload:body.p_payload})});
+ return {status:r.status,ok:r.ok,data:await r.json()};
+}
+if(web){
+ const missing=await bridgePost(ingest,"");
+ assert.equal(missing.status,401);
+ const bad=await bridgePost({...ingest,p_identity:{...identity,file_sha256:"not-a-hash"}});
+ assert.equal(bad.status,400);
+ const invalidKey=await bridgePost(ingest,"invalid-synthetic-bridge-key");
+ assert.equal(invalidKey.status,401);
+ assert.equal(classifyImportOutcome(invalidKey.status,invalidKey.data).kind,"retry");
+}
+const reviewResponse=await bridgePost(ingest);
+if(web){
+ assert.equal(reviewResponse.status,409);
+ assert.equal(classifyImportOutcome(reviewResponse.status,reviewResponse.data).kind,"review");
+}else ok(reviewResponse,"bridge review");
+assert.equal(reviewResponse.data.reason_code,"manual_turn_review");
 const j=ok(await req(journal,{token:owner.token}),"owner journal");assert.equal(j.length,1);
 assert.deepEqual(ok(await req(journal,{token:foreign.token}),"foreign journal"),[]);
 const approval={p_attempt:j[0].id,p_turn:turn,p_reason:"same session verified"};
@@ -71,12 +94,17 @@ assert.equal(Number(sql("select hours from public.cars where id=:'car';",{car}))
 assert.equal(ok(await req(approvals,{token:reader.token}),"reader approval read").length,1);
 assert.deepEqual(ok(await req(approvals,{token:foreign.token}),"foreign approval read"),[]);
 denied(await req("/rest/v1/manual_aim_reconciliation_intents?id=eq."+intent,{token:owner.token,method:"PATCH",body:{reason:"forged"}}),"direct approval write");
-const applied=ok(await rpc("ingest_connected_session_from_bridge",ingest),"approved Bridge import");
+const appliedResponse=await bridgePost(ingest);
+const applied=ok(appliedResponse,"approved Bridge import");
+if(web)assert.deepEqual(classifyImportOutcome(appliedResponse.status,applied),{kind:"uploaded",reason:"imported"});
 assert.equal(applied.duplicate,false);assert.equal(applied.reconciliation_status,"reconciled");
-const duplicate=ok(await rpc("ingest_connected_session_from_bridge",ingest),"repeat Bridge import");
+const duplicateResponse=await bridgePost(ingest);
+const duplicate=ok(duplicateResponse,"repeat Bridge import");
+if(web)assert.deepEqual(classifyImportOutcome(duplicateResponse.status,duplicate),{kind:"uploaded",reason:"duplicate"});
 assert.equal(duplicate.duplicate,true);
 const got=ok(await req(receipts,{token:owner.token}),"owner receipt");assert.equal(got.length,1);assert.equal(got[0].intent_id,intent);
 assert.deepEqual(ok(await req(receipts,{token:foreign.token}),"foreign receipt"),[]);
 assert(Math.abs(Number(sql("select hours from public.cars where id=:'car';",{car}))-(baseline-0.5+300/3600))<1e-8);
 assert.equal(sql("select count(*) from public.connected_hour_ledger where connected_session_id=:'id';",{id:applied.session_id}),"1");
 console.log("PASS actual Auth sign-up/login, signed JWT, invalid signature, PostgREST RLS, owner approval, anonymous Bridge, exactly-once official hours and receipt");
+if(web)console.log("PASS actual Next HTTP endpoint: authentication, malformed identity, manual conflict 409, approved import, duplicate and Bridge outcome classification");
