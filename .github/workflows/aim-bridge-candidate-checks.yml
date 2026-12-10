@@ -80,7 +80,7 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-build-only-not-a-real-key'
   sql-concurrency:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17.6
@@ -106,3 +106,8 @@ jobs:
       - run: psql --version
       - run: bash tools/aim-session-bridge/sql-review/ci-run.sh
       - run: bash tools/aim-session-bridge/sql-review/ci-install-transaction.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Test actual local Supabase Auth and Data API
+        run: bash tools/aim-session-bridge/sql-review/ci-supabase-local.sh
