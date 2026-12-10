@@ -5,6 +5,7 @@ Set-StrictMode -Version 2.0
 $work = Join-Path ([IO.Path]::GetTempPath()) ('MM-upgrade-ci-' + [guid]::NewGuid().ToString('N'))
 $oldLocal = $env:LOCALAPPDATA
 $node = (Get-Command node.exe -ErrorAction Stop).Source
+$fixtureProcesses = @()
 function Assert([bool]$condition,[string]$message) {
   if (-not $condition) { throw $message }
 }
@@ -22,7 +23,15 @@ try {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
   }
   Copy-Item -LiteralPath $node -Destination (Join-Path $runtime 'node.exe')
-  Set-Content -LiteralPath (Join-Path $app 'src.mjs') -Value 'const BRIDGE_VERSION = "p2.9.5.3.3";' -Encoding ASCII
+  Set-Content -LiteralPath (Join-Path $app 'src.mjs') -Value @'
+const BRIDGE_VERSION = "p2.9.5.3.3";
+import {spawn} from "node:child_process";
+import {writeFileSync} from "node:fs";
+import {dirname,join} from "node:path";
+const child=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{windowsHide:true,stdio:"ignore"});
+writeFileSync(join(dirname(process.argv[3]),"child-"+process.pid+".txt"),String(child.pid));
+setInterval(()=>{},1000);
+'@ -Encoding ASCII
   $stop = Join-Path $app 'windows\Stop-AiM-Bridge.ps1'
   Set-Content -LiteralPath $stop -Value 'exit 1' -Encoding ASCII
   Set-Content -LiteralPath (Join-Path $data 'config.json') -Value '{"synthetic":true}' -Encoding ASCII
@@ -43,12 +52,38 @@ try {
   Assert ($LASTEXITCODE -ne 0) 'Corrupt package accepted'
   Assert ((Hash (Join-Path $app 'src.mjs')) -eq $oldHash) 'Corrupt update modified installation'
   [IO.File]::WriteAllBytes($source,$bytes)
+  # Two exact matching processes are ambiguous and must block the upgrade.
+  $installedNode = Join-Path $runtime 'node.exe'
+  $args = ('"{0}" --config "{1}"' -f (Join-Path $app 'src.mjs'),(Join-Path $data 'config.json'))
+  $bridgeA = Start-Process -FilePath $installedNode -ArgumentList $args -PassThru -WindowStyle Hidden
+  $fixtureProcesses += $bridgeA
+  $bridgeB = Start-Process -FilePath $installedNode -ArgumentList $args -PassThru -WindowStyle Hidden
+  $fixtureProcesses += $bridgeB
+  $unrelated = Start-Process -FilePath $installedNode -ArgumentList '-e "setInterval(()=>{},1000)"' -PassThru -WindowStyle Hidden
+  $fixtureProcesses += $unrelated
+  $childAPath = Join-Path $data ("child-" + $bridgeA.Id + ".txt")
+  $childBPath = Join-Path $data ("child-" + $bridgeB.Id + ".txt")
+  for ($i=0; $i -lt 40; $i++) {
+    if ((Test-Path -LiteralPath $childAPath) -and (Test-Path -LiteralPath $childBPath)) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  Assert ((Test-Path -LiteralPath $childAPath) -and (Test-Path -LiteralPath $childBPath)) 'Fixture startup failed'
+  $childBId = [int](Get-Content -LiteralPath $childBPath -Raw)
+  # A stale status points to an unrelated Node process using the same runtime.
+  Set-Content -LiteralPath (Join-Path $data 'status.json') -Value ('{"pid":' + $unrelated.Id + '}') -Encoding ASCII
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater
-  Assert ($LASTEXITCODE -ne 0) 'Failed stop did not block upgrade'
+  Assert ($LASTEXITCODE -ne 0) 'Ambiguous stop did not block upgrade'
   Assert ((Hash (Join-Path $app 'src.mjs')) -eq $oldHash) 'Failed stop modified installation'
-  Set-Content -LiteralPath $stop -Value 'exit 0' -Encoding ASCII
+  Assert ($null -ne (Get-Process -Id $bridgeA.Id -ErrorAction SilentlyContinue)) 'Ambiguous stop killed Bridge A'
+  Assert ($null -ne (Get-Process -Id $bridgeB.Id -ErrorAction SilentlyContinue)) 'Ambiguous stop killed Bridge B'
+  & taskkill.exe /PID $bridgeA.Id /T /F
+  Assert ($LASTEXITCODE -eq 0) 'Could not stop fixture A'
+  $bridgeA.WaitForExit(5000) | Out-Null
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $updater
   Assert ($LASTEXITCODE -eq 0) 'Upgrade failed'
+  Assert ($null -eq (Get-Process -Id $bridgeB.Id -ErrorAction SilentlyContinue)) 'Bridge B still running'
+  Assert ($null -eq (Get-Process -Id $childBId -ErrorAction SilentlyContinue)) 'Bridge child survived stop'
+  Assert ($null -ne (Get-Process -Id $unrelated.Id -ErrorAction SilentlyContinue)) 'Unrelated Node process killed'
   Assert ((Hash (Join-Path $app 'src.mjs')) -eq (Hash $source)) 'Installed source hash mismatch'
   foreach ($file in $preserved.Keys) { Assert ((Hash $file) -eq $preserved[$file]) "Protected file changed: $file" }
   $backup = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'backup-health-*')
@@ -58,8 +93,11 @@ try {
   Assert ($LASTEXITCODE -eq 0) 'Repeated upgrade failed'
   Assert (@(Get-ChildItem -LiteralPath $root -Directory -Filter 'backup-health-*').Count -eq 1) 'Repeated upgrade created another backup'
   foreach ($file in $preserved.Keys) { Assert ((Hash $file) -eq $preserved[$file]) "Repeated upgrade changed: $file" }
-  Write-Host 'PASS Windows upgrade: corruption and stop failure rejected; configuration, encrypted key sentinel, state, DLL sentinel and previous source preserved; idempotent.'
+  Write-Host 'PASS Windows upgrade: corruption and ambiguous stop rejected; real process tree stopped, unrelated PID preserved; configuration, encrypted key sentinel, state, DLL sentinel and previous source preserved; idempotent.'
 } finally {
+  foreach ($fixture in $fixtureProcesses) {
+    if (-not $fixture.HasExited) { & taskkill.exe /PID $fixture.Id /T /F 2>&1 | Out-Null }
+  }
   $env:LOCALAPPDATA = $oldLocal
   if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
