@@ -99,7 +99,7 @@ async function one(file){
  assert.equal(code,0,"One-shot process failed");
  if(serverError)throw Error(serverError);
  const result=(await json(statePath))?.files?.[file];
- assert.equal(result?.status,"uploaded","One-shot not confirmed");
+ assert.equal(result?.status,"uploaded","One-shot not confirmed: "+(result?.errorMessage||result?.blockedReason||result?.status||"no state"));
  await stop();
  return result;
 }
@@ -115,7 +115,12 @@ try{
  await until(async()=> (await json(statePath))?.files?.[baseline]?.status==="baseline_ignored");
  check("baseline_ignored_without_ingest",report.requests.ingest===0);
  await copyFile(files[0],xrz);
- const pending=await until(async()=>{const v=(await json(statePath))?.files?.[xrz];return v?.status==="routing_conflict"?v:null;});
+ const pending=await until(async()=>{
+  const v=(await json(statePath))?.files?.[xrz];
+  if(v?.status==="error")throw Error("Lettura AiM fallita: "+(v.errorMessage||"errore non dettagliato"));
+  if(["policy_blocked","metadata_blocked","routing_blocked","routing_needs_mapping"].includes(v?.status))throw Error("Sessione non ammessa al collaudo: "+v.status+" "+(v.blockedReason||v.route?.reason_code||""));
+  return v?.status==="routing_conflict"?v:null;
+ });
  check("review_persisted",pending.route.reason_code==="manual_turn_review"&&report.requests.ingest===1);
  check("controlled_review_retry",Date.parse(pending.nextRoutingRetryAt)>Date.now()+270000);
  check("heartbeat_received_while_processing",report.requests.heartbeat_processing>0);
