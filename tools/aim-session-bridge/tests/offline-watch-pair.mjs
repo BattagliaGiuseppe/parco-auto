@@ -138,7 +138,7 @@ finally{
  await stop();
  if(server.listening)await new Promise(ok=>server.close(ok));
  await rm(root,{recursive:true,force:true,maxRetries:4,retryDelay:200});
- report.finished_at=new Date().toISOString();report.pass=!report.error&&Object.values(report.checks).every(Boolean)&&Object.keys(report.checks).length===12;
+ report.finished_at=new Date().toISOString();report.pass=!report.error&&Object.values(report.checks).every(Boolean)&&Object.keys(report.checks).length===13;
  // Never send this report automatically.
  await writeFile(resolve(reportArg),JSON.stringify(report,null,2)+"\n",{flag:"wx"});
  console.log("Esito test integrato locale: "+(report.pass?"PASS":"DA VERIFICARE"));
