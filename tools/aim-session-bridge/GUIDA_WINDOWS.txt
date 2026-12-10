@@ -61,3 +61,12 @@ Se i file Magione non sono disponibili, richiede i percorsi della coppia.
 Al termine inviare manualmente il report MM_AiM_Watcher_*.json dal Desktop.
 Il report contiene hash, tempi giro, esiti e contatori del server simulato;
 nessuna chiave di produzione. Non e' un test del database reale.
+
+COLLAUDO AGGIORNAMENTO OFFLINE (P2.9.5.3.3)
+Con Bridge fermo, avviare SOLO TEST_UPGRADE_OFFLINE.bat dal kit candidato.
+Il test usa una copia temporanea dei file programma e del runtime Node.
+Non copia configurazione, chiave DPAPI o stato reali, non avvia il Bridge,
+non contatta il server e verifica che i file originali restino invariati.
+Prova aggiornamento, backup e ripristino del codice nella copia.
+Inviare il report MM_AiM_Upgrade_*.json dal Desktop. Non e' un aggiornamento
+reale e non autorizza UPDATE_WINDOWS.bat in produzione.
